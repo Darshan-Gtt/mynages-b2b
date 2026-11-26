@@ -1,0 +1,36 @@
+.report-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.report-card { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); color: var(--ink); text-decoration: none !important; transition: border-color 0.15s, background 0.15s; }
+.report-card:hover { border-color: var(--brand); background: var(--brand-50); }
+.print-only { display: none; }
+@media print { .print-only { display: block; } .dt-toolbar, .dt-foot { display: none !important; } .dt { border: 0; box-shadow: none; } }
+.report-print-head { font-size: 12px; margin-bottom: 8px; }
+.run-card { border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 10px 12px; background: var(--surface-2); }
+.run-card summary { cursor: pointer; list-style: none; }
+.run-card summary::-webkit-details-marker { display: none; }
+.designer { display: grid; grid-template-columns: 260px 260px minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 1100px) { .designer { grid-template-columns: 1fr 1fr; } .designer > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 680px) { .designer { grid-template-columns: 1fr; } }
+.designer-list { display: grid; gap: 4px; padding: 8px; max-height: 520px; overflow: auto; }
+.designer-item { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: none; cursor: pointer; text-align: left; color: var(--ink); font: inherit; }
+.designer-item:hover { background: var(--surface-2); }
+.designer-item.on { border-color: var(--brand); background: var(--brand-50); }
+.brand-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr); gap: 16px; align-items: start; }
+.brand-side { position: sticky; top: calc(var(--top-h) + 14px); }
+@media (max-width: 1100px) { .brand-layout { grid-template-columns: minmax(0, 1fr); } .brand-side { position: static; } }
+.faq { border-bottom: 1px solid var(--line-2); padding: 8px 0; }
+.faq summary { cursor: pointer; }
+.faq p { margin-top: 6px; }
+
+/* grid/flex children must be allowed to shrink so wide tables scroll inside their card instead of widening the page */
+.stack > *, .stack-sm > *, .stack-lg > *, .a-cols > *, .brand-layout > *, .grid-2 > *, .grid-3 > *, .main, .content { min-width: 0; }
+.a-head-main .a-id h1 { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .a-head { position: static; } .a-facts b { white-space: normal; } .segmented { flex-wrap: wrap; } }
+
+.card-body { overflow-x: auto; }
+
+
+.card-head { flex-wrap: wrap; row-gap: 8px; }
+
+.side-demo { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--accent); background: transparent; color: var(--accent); border-radius: 99px; padding: 3px 9px; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
+@media (min-width: 961px) { .demo-fab { display: none; } }
+.contact-card .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
