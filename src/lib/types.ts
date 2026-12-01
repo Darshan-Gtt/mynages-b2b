@@ -194,6 +194,8 @@ export interface Asset {
   tags: string[];
   notes?: string;
   parentId?: ID;
+  /** Up to 5 photos (resized data URLs). */
+  photos?: string[];
   clientOrgId?: ID;
   archived: boolean;
   photoColor?: string;
@@ -236,6 +238,8 @@ export interface Coverage {
   sumInsured?: number;
   visitsPerYear?: number;
   notes?: string;
+  /** Agent / service engineer to call for this policy or contract. */
+  contactId?: ID;
   supersededById?: ID;
   createdAt: string;
   createdBy: ID;
@@ -245,7 +249,7 @@ export interface Coverage {
 export type ObligationType =
   | 'insurance_premium' | 'warranty_expiry' | 'amc_renewal' | 'subscription_renewal' | 'tax' | 'puc'
   | 'registration' | 'licence' | 'bill' | 'custom';
-export type Recurrence = 'none' | 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
+export type Recurrence = 'none' | 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | 'custom';
 
 export interface Obligation {
   id: ID;
@@ -255,12 +259,19 @@ export interface Obligation {
   branchId?: ID;
   amount?: number;
   dueDate: string;
+  dueTime?: string;
+  /** Name given when the type is "custom" (e.g. "Pest control"). */
+  customType?: string;
   recurrence: Recurrence;
+  /** For recurrence "custom": the next dates the user picked, as YYYY-MM-DDTHH:mm. */
+  customDates?: string[];
   autoRenew: boolean;
   reminders: ID[]; // reminder preset ids
   notifyIds: ID[];
   contactId?: ID;
   coverageId?: ID;
+  /** Expiry reminder created for a document. */
+  docId?: ID;
   complianceId?: ID;
   status: 'open' | 'completed' | 'cancelled';
   completedAt?: string;
@@ -274,6 +285,8 @@ export interface ReminderPreset {
   id: ID;
   label: string;
   minutesBefore: number;
+  /** "N days before, at HH:mm" presets; without it whole-day presets fire at 9 AM. */
+  atTime?: string;
   isDefault?: boolean;
 }
 
@@ -288,6 +301,7 @@ export interface Task {
   priority: 'low' | 'medium' | 'high';
   status: 'pending' | 'in_progress' | 'done' | 'cancelled';
   recurrence: Recurrence;
+  customDates?: string[];
   reminders: ID[];
   completedAt?: string;
   completedBy?: ID;
@@ -666,6 +680,10 @@ export interface BrandVersion {
 }
 
 export interface Settings {
+  /** Reminder types this company created with "Custom", offered again next time. */
+  reminderTypes?: string[];
+  /** Document categories this company added on top of the standard list. */
+  docCategories?: string[];
   /** Books depreciation: a started month counts in full ("monthly") or pro-rata by days ("daily", Schedule II). */
   depConvention?: DepConvention;
   /** Asset ID format. "category" = IT-0001; "org_branch_category" = SHMYSME0001 (org + branch + category + number). */

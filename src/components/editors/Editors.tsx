@@ -4,10 +4,11 @@ import {
 } from 'lucide-react';
 import { FormDrawer, type FieldSpec } from '../ui/EntityForm';
 import { FileDrop, type PickedFile } from '../ui/Form';
+import { ContactSelect, CustomDates } from '../ui/Pickers';
 import { useToast } from '../ui/Toast';
 import { AssetEditor } from './AssetEditor';
 import { opt, RECURRENCE } from './options';
-import { getDb, useDb } from '../../lib/store';
+import { getDb, setDb, useDb } from '../../lib/store';
 import { currentUserId, useCurrentUser } from '../../lib/session';
 import {
   ActionError, assignCustodian, changeStatus, checkinAsset, checkoutAsset, completeObligation, createRequest, mapContact, renewCoverage, saveAddition,
@@ -46,6 +47,18 @@ export const useEditors = () => useContext(Ctx);
 
 type V = Record<string, unknown>;
 const POLICY_TYPES = ['Fire & allied perils', 'Machinery breakdown', 'Electronic equipment', 'Motor — private car', 'Motor — goods carrying', 'Burglary', 'Marine transit', 'Other'];
+/** Reminder types that involve paying money — only these ask for an amount. */
+const MONEY_TYPES = ['insurance_premium', 'amc_renewal', 'subscription_renewal', 'tax', 'puc', 'registration', 'licence', 'bill', 'custom'];
+const OTHER = '__other';
+const fmt12 = (t?: string) => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const customDatesField = (): FieldSpec<V> => ({
+  key: 'customDates', label: 'Repeat on', type: 'custom', showIf: (v) => v.recurrence === 'custom',
+  render: (val, set, v) => <CustomDates value={(val as string[] | undefined) ?? []} onChange={set} after={`${v.dueDate ?? ''}T${v.dueTime || '00:00'}`} />,
+  validate: (val, v) => { const xs = (val as string[] | undefined) ?? []; if (!xs.length) return 'Add at least one date & time'; if (xs.some((x) => x <= `${v.dueDate}T${v.dueTime || '00:00'}`)) return 'Every date must be after the first one'; return undefined; },
+});
+const contactField = (key: string, label: string, type: 'service_engineer' | 'insurance_agent' | 'technician' | 'account_manager' = 'service_engineer', extra: Partial<FieldSpec<V>> = {}): FieldSpec<V> => ({
+  key, label, type: 'custom', render: (val, set, v) => <ContactSelect value={val as string | undefined} onChange={set} type={type} vendorId={v.vendorId as string | undefined} title={label} />, ...extra,
+});
 const CONTACT_PURPOSES = ['Service & repair', 'Breakdown service', 'AMC service', 'Insurance renewal & claims', 'Calibration', 'Warranty & replacements', 'Electrical maintenance', 'Supplier'];
 
 export function EditorProvider({ children }: { children: ReactNode }) {
@@ -92,23 +105,30 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
         { key: 'cost', label: 'Premium / contract value', type: 'currency', min: 0, showIf: (v) => v.type !== 'warranty' },
         { key: 'sumInsured', label: 'Sum insured', type: 'currency', min: 0, showIf: (v) => v.type === 'insurance' },
         { key: 'visitsPerYear', label: 'Service visits per year', type: 'number', min: 0, showIf: (v) => v.type === 'amc' || v.type === 'cmc' },
+        contactField('contactId', 'Agent / service contact (optional)', 'service_engineer', { hint: 'The person you call for claims or service visits — pick or add one' }),
         { key: 'notes', label: 'Notes', type: 'textarea' },
-        ...(isNew ? [{ key: 'createRenewal', label: 'Renewal reminder', type: 'checkbox', hint: 'Create a renewal reminder on the end date (30 & 7 days before)' } as FieldSpec<V>] : []),
+        ...(isNew ? [
+          { key: 'createRenewal', label: 'Renewal reminder', type: 'checkbox', hint: 'Remind the team before it expires' } as FieldSpec<V>,
+          { key: 'remindDays', label: 'How many days before expiry', type: 'number', min: 1, required: (v: V) => !!v.createRenewal, showIf: (v: V) => !!v.createRenewal, validate: (x: unknown) => (Number(x) > 365 ? 'At most 365 days' : undefined) } as FieldSpec<V>,
+          { key: 'remindTime', label: 'At what time', type: 'time', required: (v: V) => !!v.createRenewal, showIf: (v: V) => !!v.createRenewal } as FieldSpec<V>,
+        ] : []),
       ];
-      const init: V = c ? { ...c } : { assetId: state.assetId, type: state.type ?? 'warranty', startDate: today(), endDate: addMonths(today(), 12), createRenewal: true, number: '' };
+      const init: V = c ? { ...c } : { assetId: state.assetId, type: state.type ?? 'warranty', startDate: today(), endDate: addMonths(today(), 12), createRenewal: true, remindDays: state.type === 'insurance' ? 30 : 15, remindTime: '09:00', number: '' };
       return (
         <FormDrawer<V> open onClose={onClose} title={isNew ? 'Add coverage' : 'Edit coverage'} icon={<span className="icon-tile sm"><ShieldCheck size={17} /></span>}
           fields={fields} initial={init} submitLabel={isNew ? 'Add coverage' : 'Save'}
+          after={(v) => (isNew && v.createRenewal && v.endDate && v.remindDays ? <p className="xs muted" style={{ marginTop: 12 }}>🔔 Reminder on {new Date(addDays(String(v.endDate), -Number(v.remindDays))).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}{v.remindTime ? ` at ${fmt12(String(v.remindTime))}` : ''} — added to Renewals & Reminders.</p> : null)}
           onSubmit={(v) => {
             const row: Coverage = {
               id: c?.id ?? uid('cov'), assetId: String(v.assetId), type: v.type as CoverageType, policyType: v.type === 'insurance' ? (v.policyType as string) : undefined,
               vendorId: v.vendorId as string, number: String(v.number).trim(), startDate: String(v.startDate), endDate: String(v.endDate),
               cost: v.cost === '' || v.cost === undefined ? undefined : Number(v.cost), sumInsured: v.sumInsured ? Number(v.sumInsured) : undefined,
-              visitsPerYear: v.visitsPerYear ? Number(v.visitsPerYear) : undefined, notes: (v.notes as string) || undefined,
+              visitsPerYear: v.visitsPerYear ? Number(v.visitsPerYear) : undefined, notes: (v.notes as string) || undefined, contactId: (v.contactId as string) || undefined,
               supersededById: c?.supersededById, createdAt: c?.createdAt ?? new Date().toISOString(), createdBy: c?.createdBy ?? currentUserId(),
             };
-            saveCoverage(row, !!v.createRenewal);
-            ok(isNew ? 'Coverage added' : 'Coverage updated', isNew && v.createRenewal ? 'Renewal reminder created in Renewals' : undefined);
+            const rem = isNew && v.createRenewal ? { days: Number(v.remindDays), time: String(v.remindTime) } : false;
+            saveCoverage(row, rem);
+            ok(isNew ? 'Coverage added' : 'Coverage updated', rem ? `Reminder ${rem.days} days before expiry at ${fmt12(rem.time)} — see Renewals & Reminders` : undefined);
           }} />
       );
     }
@@ -138,36 +158,48 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
     case 'obligation': {
       const o = state.obligation;
       const isNew = !o;
-      const init: V = o ? { ...o } : {
-        title: '', type: 'custom', assetId: state.assetId, dueDate: addDays(today(), 30), recurrence: 'none', autoRenew: false, reminders: ['rp_7d', 'rp_1d'],
+      const saved = db.settings.reminderTypes ?? [];
+      const typeOpts = [...OBLIGATION_TYPES.filter((t) => t.id !== 'custom').map((t) => ({ value: t.id, label: t.label })), ...saved.map((n) => ({ value: `c:${n}`, label: n })), { value: 'custom', label: '+ Custom — name your own' }];
+      const typeId = (val: unknown) => (String(val ?? '').startsWith('c:') ? 'custom' : String(val ?? ''));
+      const initType = o ? (o.type === 'custom' && o.customType && saved.includes(o.customType) ? `c:${o.customType}` : o.type) : state.preset?.type ?? 'custom';
+      const init: V = o ? { ...o, type: initType, dueTime: o.dueTime ?? '09:00', customDates: o.customDates ?? [] } : {
+        title: '', type: initType, assetId: state.assetId, dueDate: addDays(today(), 30), dueTime: '', recurrence: 'none', customDates: [], autoRenew: false, reminders: ['rp_7d', 'rp_1d'],
         notifyIds: [currentUserId()], ...state.preset,
       };
       return (
         <FormDrawer<V> open onClose={onClose} title={isNew ? 'Add renewal / reminder' : 'Edit renewal'} icon={<span className="icon-tile sm"><BellRing size={17} /></span>}
           fields={[
-            { key: 'title', label: 'Title', type: 'text', required: true, full: true, placeholder: 'e.g. PUC certificate — Innova' },
-            { key: 'type', label: 'Type', type: 'select', required: true, options: OBLIGATION_TYPES.map((t) => ({ value: t.id, label: t.label })), effect: (val) => ({ reminders: OBLIGATION_TYPES.find((t) => t.id === val)?.presets ?? ['rp_1d'] }) },
+            { key: 'title', label: 'What’s it for', type: 'text', required: true, full: true, placeholder: 'e.g. PUC certificate — Innova, Fire NOC — Chakan' },
+            { key: 'type', label: 'Type', type: 'select', required: true, options: typeOpts, hint: 'Sets sensible reminder times. Choose Custom to create your own type.', effect: (val) => ({ reminders: OBLIGATION_TYPES.find((t) => t.id === typeId(val))?.presets ?? ['rp_1d'] }) },
+            { key: 'customType', label: 'Name this type', type: 'text', required: (v) => v.type === 'custom', showIf: (v) => v.type === 'custom', placeholder: 'e.g. Pest control, Lift AMC visit', hint: 'Saved — it shows in the Type list next time', validate: (x) => (OBLIGATION_TYPES.some((t) => t.label.toLowerCase() === String(x).trim().toLowerCase()) ? 'This type already exists in the list' : undefined) },
             { key: 'assetId', label: 'Linked asset', type: 'select', options: assetOpts, disabled: !!state.assetId, emptyLabel: 'None (company-level)' },
             { key: 'branchId', label: 'Branch', type: 'select', options: opt.branches(db), showIf: (v) => !v.assetId, emptyLabel: 'All / company' },
-            { key: 'dueDate', label: 'Due date', type: 'date', required: true },
-            { key: 'amount', label: 'Amount', type: 'currency', min: 0 },
+            { key: 'dueDate', label: 'Reminder date', type: 'date', required: true },
+            { key: 'dueTime', label: 'Time', type: 'time', required: true },
+            { key: 'amount', label: 'Amount to pay', type: 'currency', min: 0, showIf: (v) => MONEY_TYPES.includes(typeId(v.type)), hint: 'Optional — shown on the reminder and added to expenses when marked paid' },
             { key: 'recurrence', label: 'Repeats', type: 'select', required: true, options: RECURRENCE },
-            { key: 'autoRenew', label: 'Auto-renew', type: 'checkbox', hint: 'Auto-renews (remind to cancel if not needed)' },
+            customDatesField(),
+            { key: 'autoRenew', label: 'Auto-renew', type: 'checkbox', hint: 'Auto-renews (remind to cancel if not needed)', showIf: (v) => ['subscription_renewal', 'amc_renewal', 'insurance_premium'].includes(typeId(v.type)) },
             { key: 'reminders', label: 'Remind', type: 'multiselect', options: opt.presets(db), hint: 'Defaults come from the type', validate: (val) => ((val as string[] | undefined)?.length ? undefined : 'Choose at least one reminder') },
             { key: 'notifyIds', label: 'Who gets reminded', type: 'multiselect', options: db.users.filter((u) => u.status === 'active' && u.role !== 'employee').map((u) => ({ value: u.id, label: u.name })), validate: (val) => ((val as string[] | undefined)?.length ? undefined : 'Choose at least one person') },
-            { key: 'contactId', label: 'Contact to call', type: 'select', options: opt.contacts(db) },
+            contactField('contactId', 'Who to call (optional)', 'service_engineer', { hint: 'e.g. the insurance agent or AMC engineer — the renewal gets a Call button' }),
           ]}
           initial={init}
           onSubmit={(v) => {
+            const tid = typeId(v.type);
+            const customType = String(v.type).startsWith('c:') ? String(v.type).slice(2) : tid === 'custom' ? String(v.customType ?? '').trim() : undefined;
             const row: Obligation = {
               ...(o ?? { status: 'open', createdAt: new Date().toISOString(), createdBy: currentUserId() } as Obligation),
-              id: o?.id ?? uid('obl'), title: String(v.title).trim(), type: v.type as Obligation['type'], assetId: (v.assetId as string) || undefined,
-              branchId: v.assetId ? db.assets.find((a) => a.id === v.assetId)?.branchId : (v.branchId as string) || undefined, dueDate: String(v.dueDate),
-              amount: v.amount ? Number(v.amount) : undefined, recurrence: v.recurrence as Obligation['recurrence'], autoRenew: !!v.autoRenew,
+              id: o?.id ?? uid('obl'), title: String(v.title).trim(), type: tid as Obligation['type'], customType, assetId: (v.assetId as string) || undefined,
+              branchId: v.assetId ? db.assets.find((a) => a.id === v.assetId)?.branchId : (v.branchId as string) || undefined, dueDate: String(v.dueDate), dueTime: String(v.dueTime),
+              amount: MONEY_TYPES.includes(tid) && v.amount ? Number(v.amount) : undefined, recurrence: v.recurrence as Obligation['recurrence'],
+              customDates: v.recurrence === 'custom' ? (v.customDates as string[]) : undefined, autoRenew: !!v.autoRenew,
               reminders: v.reminders as string[], notifyIds: v.notifyIds as string[], contactId: (v.contactId as string) || undefined,
             };
             saveObligation(row);
-            ok(isNew ? 'Renewal added' : 'Renewal updated', row.title);
+            const isNewType = !!customType && !saved.some((x) => x.toLowerCase() === customType.toLowerCase());
+            if (isNewType) setDb((d) => ({ ...d, settings: { ...d.settings, reminderTypes: [...(d.settings.reminderTypes ?? []), customType!] } }));
+            ok(isNew ? 'Renewal added' : 'Renewal updated', isNewType ? `“${customType}” saved as a reminder type` : row.title);
           }} />
       );
     }
@@ -205,19 +237,20 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
             { key: 'assetId', label: 'Linked asset', type: 'select', options: assetOpts, disabled: !!state.assetId, emptyLabel: 'None' },
             { key: 'assigneeId', label: 'Assign to', type: 'select', required: true, options: assignees },
             { key: 'dueDate', label: 'Due date', type: 'date', required: true },
-            { key: 'dueTime', label: 'Due time', type: 'time', hint: 'Leave blank for all-day' },
+            { key: 'dueTime', label: 'Time', type: 'time', required: true },
             { key: 'priority', label: 'Priority', type: 'select', required: true, options: [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }] },
             ...(!isNew ? [{ key: 'status', label: 'Status', type: 'select', required: true, options: [{ value: 'pending', label: 'Pending' }, { value: 'in_progress', label: 'In progress' }, { value: 'done', label: 'Done' }, { value: 'cancelled', label: 'Cancelled' }] } as FieldSpec<V>] : []),
             { key: 'recurrence', label: 'Repeats', type: 'select', required: true, options: RECURRENCE, hint: 'Next task is created when this one is done' },
+            customDatesField(),
             { key: 'reminders', label: 'Remind', type: 'multiselect', options: opt.presets(db) },
           ]}
-          initial={t ? { ...t } : { title: '', assetId: state.assetId, assigneeId: currentUserId(), dueDate: addDays(today(), 3), priority: 'medium', recurrence: 'none', reminders: ['rp_1d'] }}
+          initial={t ? { ...t, dueTime: t.dueTime ?? '09:00', customDates: t.customDates ?? [] } : { title: '', assetId: state.assetId, assigneeId: currentUserId(), dueDate: addDays(today(), 3), dueTime: '', priority: 'medium', recurrence: 'none', customDates: [], reminders: ['rp_1d'] }}
           onSubmit={(v) => {
             const row: Task = {
               ...(t ?? { status: 'pending', createdAt: new Date().toISOString(), createdBy: currentUserId() } as Task),
               id: t?.id ?? uid('tsk'), title: String(v.title).trim(), description: (v.description as string) || undefined, assetId: (v.assetId as string) || undefined,
               assigneeId: v.assigneeId as string, dueDate: String(v.dueDate), dueTime: (v.dueTime as string) || undefined, priority: v.priority as Task['priority'],
-              status: (v.status as Task['status']) ?? t?.status ?? 'pending', recurrence: v.recurrence as Task['recurrence'], reminders: (v.reminders as string[]) ?? [],
+              status: (v.status as Task['status']) ?? t?.status ?? 'pending', recurrence: v.recurrence as Task['recurrence'], customDates: v.recurrence === 'custom' ? (v.customDates as string[]) : undefined, reminders: (v.reminders as string[]) ?? [],
               completedAt: v.status === 'done' ? t?.completedAt ?? new Date().toISOString() : undefined,
             };
             saveTask(row);
@@ -229,6 +262,7 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
     case 'document': {
       const d0 = state.doc;
       const isNew = !d0;
+      const docCats = [...DOC_CATEGORIES.filter((c) => c !== 'Other'), ...(db.settings.docCategories ?? []), 'Other'];
       const ownerOpts = (type: string) => {
         switch (type) {
           case 'asset': return assetOpts;
@@ -244,12 +278,13 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
             { key: 'ownerType', label: 'Belongs to', type: 'select', required: true, disabled: !!state.ownerId || !isNew, options: [{ value: 'asset', label: 'Asset' }, { value: 'vendor', label: 'Vendor' }, { value: 'branch', label: 'Branch' }, { value: 'compliance', label: 'Compliance item' }, { value: 'user', label: 'Employee' }], effect: () => ({ ownerId: undefined }) },
             { key: 'ownerId', label: 'Owner', type: 'select', required: true, disabled: !!state.ownerId || !isNew, options: (v) => ownerOpts(String(v.ownerType)) },
             { key: 'title', label: 'Title', type: 'text', required: true, full: true },
-            { key: 'category', label: 'Category', type: 'select', required: true, options: DOC_CATEGORIES.map((c) => ({ value: c, label: c })) },
-            { key: 'number', label: 'Document number', type: 'text' },
-            { key: 'issuer', label: 'Issuer', type: 'text' },
+            { key: 'category', label: 'Category', type: 'select', required: true, options: [...docCats.map((c) => ({ value: c, label: c })), { value: OTHER, label: '+ New category' }] },
+            { key: 'newCategory', label: 'New category name', type: 'text', required: (v) => v.category === OTHER, showIf: (v) => v.category === OTHER, placeholder: 'e.g. Lease agreement', hint: 'Saved for this company — it shows in the list next time', validate: (x) => (docCats.some((c) => c.toLowerCase() === String(x).trim().toLowerCase()) ? 'This category already exists' : undefined) },
+            { key: 'number', label: 'Document number (as printed on it)', type: 'text' },
+            { key: 'issuer', label: 'Issued by (office or company)', type: 'text', placeholder: 'e.g. RTO Pune, Dell, ICICI Lombard' },
             { key: 'issueDate', label: 'Issue date', type: 'date' },
-            { key: 'expiryDate', label: 'Expiry date', type: 'date', hint: isNew ? 'A renewal reminder is created automatically' : undefined, validate: (val, v) => (val && v.issueDate && String(val) < String(v.issueDate) ? 'Expiry is before the issue date' : undefined) },
-            { key: 'tags', label: 'Tags', type: 'text', placeholder: 'comma separated' },
+            { key: 'expiryDate', label: 'Expiry date (if it has one)', type: 'date', hint: isNew ? 'A renewal reminder is created automatically' : undefined, validate: (val, v) => (val && v.issueDate && String(val) < String(v.issueDate) ? 'Expiry is before the issue date' : undefined) },
+            { key: 'tags', label: 'Tags (words to find it later)', type: 'text', placeholder: 'e.g. original, audit-2026', hint: 'Optional · comma separated · used by search' },
             { key: 'notes', label: 'Notes', type: 'textarea' },
           ]}
           initial={d0 ? { ...d0, tags: d0.tags.join(', ') } : { ownerType: state.ownerType ?? 'asset', ownerId: state.ownerId, category: state.category ?? 'Purchase invoice', title: '' }}
@@ -257,9 +292,14 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
           submitLabel={isNew ? 'Upload' : 'Save'}
           onSubmit={(v) => {
             if (isNew && !file) { setFileErr('Attach a file'); throw new ActionError('Attach the document file'); }
+            let category = String(v.category);
+            if (category === OTHER) {
+              category = String(v.newCategory).trim();
+              setDb((d) => ({ ...d, settings: { ...d.settings, docCategories: [...(d.settings.docCategories ?? []), category] } }));
+            }
             const row: Doc = {
               ...(d0 ?? { versions: [], createdAt: new Date().toISOString(), createdBy: currentUserId() } as unknown as Doc),
-              id: d0?.id ?? uid('doc'), title: String(v.title).trim(), category: String(v.category), ownerType: v.ownerType as DocOwnerType, ownerId: String(v.ownerId),
+              id: d0?.id ?? uid('doc'), title: String(v.title).trim(), category, ownerType: v.ownerType as DocOwnerType, ownerId: String(v.ownerId),
               number: (v.number as string) || undefined, issuer: (v.issuer as string) || undefined, issueDate: (v.issueDate as string) || undefined, expiryDate: (v.expiryDate as string) || undefined,
               tags: String(v.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean), notes: (v.notes as string) || undefined,
             };
@@ -285,19 +325,27 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
     case 'service': {
       const s = state.log;
       const isNew = !s;
+      // Odometer / hour-meter readings only make sense for vehicles and machines, or assets with a meter-based schedule
+      const hasMeter = (assetId?: string) => {
+        const a = db.assets.find((x) => x.id === assetId);
+        if (!a) return false;
+        const sub = db.subcategories.find((x) => x.id === a.subcategoryId);
+        return !!sub?.fields.some((f) => /odometer|running hours|hour meter|lamp hours/i.test(f.label)) || db.schedules.some((x) => x.assetId === a.id && x.basis === 'meter');
+      };
       return (
         <FormDrawer<V> open onClose={onClose} title={isNew ? 'Log service' : 'Edit service entry'} icon={<span className="icon-tile sm"><Wrench size={17} /></span>}
           fields={[
             assetField(state.assetId ?? s?.assetId),
             { key: 'date', label: 'Date', type: 'date', required: true, validate: (val) => (String(val) > today() ? 'Cannot be in the future' : undefined) },
             { key: 'type', label: 'Type', type: 'select', required: true, options: [{ value: 'preventive', label: 'Preventive' }, { value: 'breakdown', label: 'Breakdown / repair' }, { value: 'inspection', label: 'Inspection' }, { value: 'installation', label: 'Installation' }] },
-            { key: 'scheduleId', label: 'Against schedule', type: 'select', options: (v) => db.schedules.filter((x) => x.assetId === v.assetId).map((x) => ({ value: x.id, label: x.title })), emptyLabel: 'Unscheduled', hint: 'Advances the next due date' },
+            { key: 'scheduleId', label: 'Part of a maintenance schedule?', type: 'select', showIf: (v) => db.schedules.some((x) => x.assetId === v.assetId && x.isActive), options: (v) => db.schedules.filter((x) => x.assetId === v.assetId && x.isActive).map((x) => ({ value: x.id, label: `${x.title}${x.intervalDays ? ` (every ${x.intervalDays} days)` : ''}` })), emptyLabel: 'No — one-off service', hint: 'Pick the schedule this service completes; its next due date moves ahead' },
             { key: 'vendorId', label: 'Service provider', type: 'select', options: opt.vendors(db), emptyLabel: 'In-house' },
+            contactField('contactId', 'Engineer contact (optional)', 'service_engineer', { hint: 'Pick or add the engineer — fills “Engineer / technician”', effect: (x, v) => (x && !String(v.performedBy ?? '').trim() ? { performedBy: getDb().contacts.find((c) => c.id === x)?.name } : {}) }),
             { key: 'performedBy', label: 'Engineer / technician', type: 'text' },
             { key: 'workDone', label: 'Work done', type: 'textarea', required: true },
             { key: 'cost', label: 'Cost', type: 'currency', min: 0, hint: 'Added to lifecycle expenses' },
             { key: 'downtimeHours', label: 'Downtime (hours)', type: 'number', min: 0 },
-            { key: 'reading', label: 'Meter reading', type: 'text', placeholder: 'e.g. 48,210 km / 9,420 hrs' },
+            { key: 'reading', label: 'Meter reading (km or running hours)', type: 'text', placeholder: 'e.g. 48,210 km / 9,420 hrs', showIf: (v) => hasMeter(v.assetId as string | undefined) },
           ]}
           initial={s ? { ...s } : { assetId: state.assetId, date: today(), type: 'preventive', scheduleId: state.scheduleId, cost: 0, workDone: '' }}
           onSubmit={(v) => {
@@ -381,7 +429,8 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
           fields={[
             assetField(state.assetId ?? e?.assetId),
             { key: 'date', label: 'Date', type: 'date', required: true },
-            { key: 'type', label: 'Type', type: 'select', required: true, options: ['repair', 'service', 'spares', 'fuel', 'insurance', 'amc', 'calibration', 'registration', 'other'].map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) })) },
+            { key: 'type', label: 'Type', type: 'select', required: true, options: ['repair', 'service', 'spares', 'fuel', 'insurance', 'amc', 'calibration', 'registration', 'other'].map((t) => ({ value: t, label: t === 'amc' ? 'AMC' : t[0].toUpperCase() + t.slice(1) })) },
+            { key: 'typeOther', label: 'What was it for?', type: 'text', required: (v) => v.type === 'other', showIf: (v) => v.type === 'other', placeholder: 'e.g. Parking fine, Freight' },
             { key: 'amount', label: 'Amount', type: 'currency', required: true, min: 1 },
             { key: 'vendorId', label: 'Paid to', type: 'select', options: opt.vendors(db) },
             { key: 'reference', label: 'Bill / voucher no.', type: 'text' },
@@ -389,7 +438,7 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
           ]}
           initial={e ? { ...e } : { assetId: state.assetId, date: today(), type: 'spares', amount: '' }}
           onSubmit={(v) => {
-            const row: Expense = { id: e?.id ?? uid('exp'), assetId: String(v.assetId), date: String(v.date), type: v.type as Expense['type'], amount: Number(v.amount), vendorId: (v.vendorId as string) || undefined, reference: (v.reference as string) || undefined, notes: (v.notes as string) || undefined, createdBy: e?.createdBy ?? currentUserId() };
+            const row: Expense = { id: e?.id ?? uid('exp'), assetId: String(v.assetId), date: String(v.date), type: v.type as Expense['type'], amount: Number(v.amount), vendorId: (v.vendorId as string) || undefined, reference: (v.reference as string) || undefined, notes: v.type === 'other' && v.typeOther ? `${String(v.typeOther).trim()}${v.notes ? ` — ${String(v.notes)}` : ''}` : (v.notes as string) || undefined, createdBy: e?.createdBy ?? currentUserId() };
             saveExpense(row);
             ok(e ? 'Expense updated' : 'Expense added', `₹${row.amount.toLocaleString('en-IN')}`);
           }} />
@@ -400,7 +449,7 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
       return (
         <FormDrawer<V> open onClose={onClose} title="Map a contact" icon={<span className="icon-tile sm"><Phone size={17} /></span>}
           fields={[
-            { key: 'contactId', label: 'Contact', type: 'select', required: true, full: true, options: opt.contacts(db), hint: 'Add new people under Contacts' },
+            contactField('contactId', 'Contact', 'service_engineer', { required: true, hint: 'From saved contacts, or add a new one here' }),
             { key: 'purposePick', label: 'Purpose', type: 'select', required: true, options: [...CONTACT_PURPOSES.map((p) => ({ value: p, label: p })), { value: '__other', label: 'Other…' }] },
             { key: 'purposeText', label: 'Describe purpose', type: 'text', required: (v) => v.purposePick === '__other', showIf: (v) => v.purposePick === '__other' },
           ]}
@@ -417,14 +466,19 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
         <FormDrawer<V> open onClose={onClose} title={`Change status — ${a.code}`} icon={<span className="icon-tile sm"><ToggleRight size={17} /></span>}
           fields={[
             { key: 'statusId', label: 'New status', type: 'select', required: true, full: true, options: db.statuses.filter((s) => s.id !== a.statusId).map((s) => ({ value: s.id, label: `${s.name}${s.needsApproval && db.settings.statusChangeApproval ? ' (needs approval)' : ''}` })), effect: () => ({ reason: undefined }) },
-            { key: 'reason', label: 'Reason', type: 'select', required: true, options: (v) => (db.statuses.find((s) => s.id === v.statusId)?.reasons ?? []).map((r) => ({ value: r, label: r })) },
-            { key: 'notes', label: 'Notes', type: 'textarea', placeholder: 'e.g. FIR number, buyer, damage description' },
+            { key: 'reason', label: 'Reason', type: 'select', required: true, options: (v) => [...(db.statuses.find((s) => s.id === v.statusId)?.reasons ?? []).filter((r) => r !== 'Other').map((r) => ({ value: r, label: r })), ...(v.statusId ? [{ value: OTHER, label: 'Other' }] : [])] },
+            { key: 'reasonOther', label: 'What is the reason?', type: 'text', required: (v) => v.reason === OTHER, showIf: (v) => v.reason === OTHER, placeholder: 'Describe in a few words' },
+            { key: 'lostDate', label: 'Date lost / stolen', type: 'date', required: (v) => v.statusId === 'st_lost', showIf: (v) => v.statusId === 'st_lost', hint: 'Insurers ask for the exact date', validate: (x) => (String(x) > today() ? 'Can’t be in the future' : undefined) },
+            { key: 'place', label: 'From where', type: 'text', showIf: (v) => v.statusId === 'st_lost', placeholder: 'e.g. Client site, Thane' },
+            { key: 'fir', label: 'Police FIR / complaint no. (if filed)', type: 'text', showIf: (v) => v.statusId === 'st_lost', hint: 'Needed for a theft claim' },
+            { key: 'notes', label: 'Notes', type: 'textarea', placeholder: 'e.g. buyer, damage description' },
           ]}
           initial={{}}
           before={() => <p className="small muted" style={{ marginBottom: 14 }}>Current status: <b>{db.statuses.find((s) => s.id === a.statusId)?.name}</b>. Every change is recorded in the status history.</p>}
           submitLabel="Change status"
           onSubmit={(v) => {
-            const r = changeStatus(a.id, String(v.statusId), String(v.reason), (v.notes as string) || undefined);
+            const extra = v.statusId === 'st_lost' ? ` · lost ${v.lostDate}${v.place ? ` from ${v.place}` : ''}${v.fir ? ` · FIR ${v.fir}` : ''}` : '';
+            const r = changeStatus(a.id, String(v.statusId), v.reason === OTHER ? String(v.reasonOther).trim() : String(v.reason), `${(v.notes as string) ?? ''}${extra}`.trim() || undefined);
             if (r === 'requested') { toast({ type: 'info', title: 'Sent for approval', message: 'The status changes once the request is approved.' }); onClose(); }
             else ok('Status changed', db.statuses.find((s) => s.id === v.statusId)?.name);
           }} />

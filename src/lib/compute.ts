@@ -1,4 +1,4 @@
-import type { Asset, AssetClass, Coverage, Criticality, Db, Obligation, Task } from './types';
+import type { Asset, AssetClass, Coverage, Criticality, Db, Obligation, ReminderPreset, Task } from './types';
 import { daysUntil, isoDate, today } from './utils';
 import { booksNbv, grossCost } from './depreciation';
 
@@ -85,13 +85,22 @@ export function taskOverdue(t: Task): boolean {
   return false;
 }
 
-export function nextReminderDate(db: Db, dueDate: string, presetIds: string[]): string | undefined {
-  const mins = presetIds
-    .map((id) => db.reminderPresets.find((p) => p.id === id)?.minutesBefore)
-    .filter((x): x is number => x !== undefined);
-  const due = new Date(dueDate + 'T09:00:00').getTime();
-  const upcoming = mins.map((m) => due - m * 60_000).filter((t) => t >= Date.now()).sort((a, b) => a - b);
-  return upcoming.length ? new Date(upcoming[0]).toISOString() : undefined;
+/** When a reminder preset fires for an item due on dueDate (at dueTime). Whole-day presets fire at their set time (9 AM unless chosen). */
+export function reminderAt(p: ReminderPreset, dueDate: string, dueTime?: string): number {
+  const days = p.minutesBefore / 1440;
+  if (p.atTime || (p.minutesBefore > 0 && Number.isInteger(days))) {
+    const dt = new Date(`${dueDate}T00:00:00`);
+    dt.setDate(dt.getDate() - days);
+    const [h, m] = (p.atTime ?? '09:00').split(':').map(Number);
+    dt.setHours(h, m, 0, 0);
+    return dt.getTime();
+  }
+  return new Date(`${dueDate}T${dueTime || '09:00'}:00`).getTime() - p.minutesBefore * 60_000;
+}
+
+export function nextReminderDate(db: Db, dueDate: string, presetIds: string[], dueTime?: string): string | undefined {
+  const xs = presetIds.map((id) => db.reminderPresets.find((p) => p.id === id)).filter((p): p is ReminderPreset => !!p).map((p) => reminderAt(p, dueDate, dueTime)).filter((x) => x >= Date.now()).sort((a, b) => a - b);
+  return xs[0] ? new Date(xs[0]).toISOString() : undefined;
 }
 
 // ---------- asset-level ----------

@@ -102,7 +102,7 @@ function AllDocs() {
         ]}
       />
       <DocViewer doc={view} onClose={() => setView(null)} onDelete={(d) => { setView(null); setDel(d); }} />
-      <ConfirmDialog open={!!del} title="Delete document?" message={`${del?.title} and all its versions and share links will be deleted.`}
+      <ConfirmDialog open={!!del} title="Delete document?" message={del ? `“${del.title}”, all its versions and share links are deleted — it also disappears from ${del.ownerType === 'asset' ? `the asset ${db.assets.find((a) => a.id === del.ownerId)?.code ?? ''} (Documents section)` : del.ownerType === 'vendor' ? 'the vendor' : del.ownerType === 'branch' ? 'the branch' : del.ownerType === 'compliance' ? 'the compliance item' : 'the employee record'}. The ${del.ownerType === 'user' ? 'employee' : del.ownerType} itself and its other records stay as they are.${db.obligations.some((o) => o.docId === del.id && o.status === 'open') ? ' Its expiry reminder is cancelled too.' : ''} This can’t be undone.` : ''}
         onConfirm={() => { if (del) { deleteDoc(del.id); toast({ type: 'success', title: 'Document deleted' }); } }} onClose={() => setDel(null)} />
     </>
   );

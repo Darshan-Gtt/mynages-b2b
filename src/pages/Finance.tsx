@@ -17,6 +17,7 @@ import { AssetLink, Guard } from '../components/common';
 import { useEditors } from '../components/editors/Editors';
 import { opt } from '../components/editors/options';
 import type { ItBlock, Subcategory } from '../lib/types';
+import { RX } from '../lib/rules';
 
 export function FinancePage() {
   const { tab = 'schedule' } = useParams();
@@ -158,8 +159,8 @@ function PostingRow({ runId, p, disabled }: { runId: string; p: { costCentreId: 
     <tr>
       <td className="small">{nameOf.costCentre(db, p.costCentreId)}</td>
       <td className="num">{inr(p.amount)}</td>
-      <td><Input value={amt} disabled={disabled} inputMode="numeric" onChange={(e) => setAmt(e.target.value.replace(/[^\d]/g, ''))} style={{ height: 30, width: 130 }} aria-label="Accounts amount" /></td>
-      <td><div className="row" style={{ gap: 4 }}><Input value={v} disabled={disabled} onChange={(e) => setV(e.target.value)} style={{ height: 30, width: 170 }} aria-label="Voucher" />{dirty && !disabled && <button className="btn btn-xs btn-primary" onClick={() => { setAccountsAmount(runId, p.costCentreId, amt ? Number(amt) : undefined, v); toast({ type: 'success', title: 'Accounts amount saved' }); }}><Save size={12} /></button>}</div></td>
+      <td><Input value={amt} disabled={disabled} inputMode="numeric" maxLength={12} onChange={(e) => setAmt(e.target.value.replace(/[^\d]/g, ''))} style={{ height: 30, width: 130 }} aria-label="Accounts amount" /></td>
+      <td><div className="row" style={{ gap: 4 }}><Input value={v} disabled={disabled} maxLength={40} invalid={!!v.trim() && !RX.reference.test(v.trim())} onChange={(e) => setV(e.target.value)} style={{ height: 30, width: 170 }} aria-label="Voucher" />{dirty && !disabled && <button className="btn btn-xs btn-primary" onClick={() => { if (v.trim() && !RX.reference.test(v.trim())) { toast({ type: 'error', title: 'Voucher can use letters, numbers and / - . only' }); return; } setAccountsAmount(runId, p.costCentreId, amt ? Number(amt) : undefined, v.trim()); toast({ type: 'success', title: 'Accounts amount saved' }); }}><Save size={12} /></button>}</div></td>
       <td className={cx('num', diff ? 'text-danger' : '')}>{diff === undefined ? '—' : diff === 0 ? '✓' : inr(diff)}</td>
     </tr>
   );
@@ -262,8 +263,8 @@ function Settings() {
                   <tr key={s.id} className={cx(drafts[s.id] && 'selected')}>
                     <td className="small">{nameOf.category(db, s.categoryId)} › <b>{s.name}</b></td>
                     <td><Select value={v.booksMethod} disabled={dis} onChange={(e) => set(s.id, { booksMethod: e.target.value as 'slm' | 'wdv' })} style={{ height: 30, width: 110 }}><option value="slm">SLM</option><option value="wdv">WDV</option></Select></td>
-                    <td><Input value={v.usefulLifeYears} disabled={dis} inputMode="numeric" onChange={(e) => set(s.id, { usefulLifeYears: Number(e.target.value.replace(/\D/g, '')) || 1 })} style={{ height: 30, width: 70 }} /></td>
-                    <td><Input value={v.booksRate} disabled={dis || v.booksMethod === 'slm'} inputMode="decimal" onChange={(e) => set(s.id, { booksRate: Number(e.target.value.replace(/[^\d.]/g, '')) || 0 })} style={{ height: 30, width: 80 }} /></td>
+                    <td><Input value={v.usefulLifeYears} disabled={dis} inputMode="numeric" onChange={(e) => set(s.id, { usefulLifeYears: Math.min(100, Number(e.target.value.replace(/\D/g, '').slice(0, 3)) || 1) })} style={{ height: 30, width: 70 }} /></td>
+                    <td><Input value={v.booksRate} disabled={dis || v.booksMethod === 'slm'} inputMode="decimal" onChange={(e) => set(s.id, { booksRate: Math.min(100, Number(e.target.value.replace(/[^\d.]/g, '').slice(0, 6)) || 0) })} style={{ height: 30, width: 80 }} /></td>
                     <td><Select value={v.itBlockId} disabled={dis} onChange={(e) => set(s.id, { itBlockId: e.target.value })} style={{ height: 30, width: 200 }}>{db.itBlocks.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.rate}%</option>)}</Select></td>
                     <td className="num">{db.assets.filter((a) => a.subcategoryId === s.id).length}</td>
                   </tr>

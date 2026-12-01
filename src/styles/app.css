@@ -169,3 +169,21 @@
 .bp-card { background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 10px 12px; font-size: 0.75rem; }
 .swatch { width: 34px; height: 34px; border-radius: 8px; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
 .swatch[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--ink); }
+/* B2C parity: custom repeat dates, contact chooser, asset photos */
+.slot-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2, var(--surface)); }
+.pick-list { display: grid; gap: 4px; max-height: 340px; overflow: auto; }
+.pick-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.pick-item:hover { background: var(--surface-3); }
+.pick-item.on { border-color: var(--brand); background: var(--brand-50); }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.photo-th { position: relative; aspect-ratio: 1; }
+.photo-img { display: block; width: 100%; height: 100%; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; background: var(--surface-3); cursor: zoom-in; }
+.photo-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-cover { position: absolute; left: 6px; bottom: 6px; font-size: 0.65rem; font-weight: 600; padding: 1px 6px; border-radius: 99px; background: rgba(15, 45, 61, 0.8); color: #fff; }
+.photo-x { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(15, 45, 61, 0.75); color: #fff; cursor: pointer; padding: 0; }
+.photo-x.lg { position: fixed; top: 16px; right: 16px; width: 36px; height: 36px; }
+.photo-add { aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1.5px dashed var(--line); border-radius: var(--r-sm); background: none; color: var(--ink-3); cursor: pointer; }
+.photo-view { position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, 0.88); display: grid; place-items: center; padding: 24px; }
+.photo-view img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+.photo-strip { display: flex; gap: 8px; overflow-x: auto; margin: 10px 0 0; }
+.photo-strip .photo-img { flex: 0 0 96px; height: 96px; }

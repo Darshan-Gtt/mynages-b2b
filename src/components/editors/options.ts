@@ -20,5 +20,5 @@ export const opt = {
 
 export const RECURRENCE: Opt[] = [
   { value: 'none', label: 'Does not repeat' }, { value: 'monthly', label: 'Monthly' }, { value: 'quarterly', label: 'Quarterly' },
-  { value: 'half_yearly', label: 'Half-yearly' }, { value: 'yearly', label: 'Yearly' },
+  { value: 'half_yearly', label: 'Half-yearly' }, { value: 'yearly', label: 'Yearly' }, { value: 'custom', label: 'Custom — pick dates & times' },
 ];

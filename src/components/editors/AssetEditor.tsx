@@ -7,6 +7,7 @@ import { useToast } from '../ui/Toast';
 import { CatIcon } from '../Icons';
 import { getDb, useDb } from '../../lib/store';
 import { ASSET_CLASS_LABEL, CRITICALITY_LABEL } from '../../lib/compute';
+import { ImagePicker } from '../ui/Pickers';
 import { useCurrentUser } from '../../lib/session';
 import { ActionError, findDuplicate, saveAsset } from '../../lib/actions';
 import { today } from '../../lib/utils';
@@ -51,7 +52,7 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
       branchId: a.branchId ?? userBranch ?? db.branches[0]?.id, locationId: a.locationId, departmentId: a.departmentId, costCentreId: a.costCentreId,
       custodianId: a.custodianId, parentId: a.parentId, purchaseDate: a.purchaseDate ?? today(), putToUseDate: a.putToUseDate, purchaseCost: a.purchaseCost ?? '',
       vendorId: a.vendorId, invoiceNo: a.invoiceNo ?? '', poNo: a.poNo ?? '', grnNo: a.grnNo ?? '', salvagePercent: a.salvagePercent ?? 5, notes: a.notes ?? '',
-      code: '', assetClass: a.assetClass, criticality: a.criticality, manufactureDate: a.manufactureDate ?? '',
+      code: '', photos: a.photos ?? [], assetClass: a.assetClass, criticality: a.criticality, manufactureDate: a.manufactureDate ?? '',
     };
     Object.entries(a.fields ?? {}).forEach(([k, val]) => (v[`f__${k}`] = val));
     return v;
@@ -70,9 +71,10 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
         return { name: v.name || it.name, f__make: it.make, f__brand: it.make, f__model: it.model } as Partial<V>;
       },
     },
-    { key: 'serialNo', label: 'Serial number', type: 'text', hint: 'Used for the duplicate check and scanning' },
+    { key: 'serialNo', label: 'Serial number (on the sticker or box)', type: 'text', hint: 'Used for the duplicate check and scanning' },
     { key: 'statusId', label: 'Status', type: 'select', required: true, options: opt.statuses(db).filter((s) => isNew ? !/lost|dispos|sold/i.test(s.label) : true), disabled: !isNew, hint: isNew ? undefined : 'Use “Change status” on the asset page (keeps history and approvals)' },
-    { key: 'tags', label: 'Tags', type: 'text', placeholder: 'critical, line-1', hint: 'Comma separated' },
+    { key: 'tags', label: 'Tags (words to find it later)', type: 'text', placeholder: 'critical, line-1', hint: 'Optional · comma separated · used by search' },
+    { key: 'photos', label: 'Photos (optional · up to 5)', type: 'custom', render: (val, set) => <ImagePicker value={(val as string[] | undefined) ?? []} onChange={set} /> },
     ...(clinical ? [
       { key: 'assetClass', label: 'Asset class', type: 'select', section: 'Clinical', options: Object.entries(ASSET_CLASS_LABEL).map(([value, label]) => ({ value, label })), hint: 'Life-support devices are flagged on lists and reports' },
       { key: 'criticality', label: 'Criticality', type: 'select', options: Object.entries(CRITICALITY_LABEL).map(([value, label]) => ({ value, label })) },
@@ -89,7 +91,7 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
     { key: 'purchaseCost', label: 'Purchase cost (capitalised)', type: 'currency', min: 0, required: true },
     { key: 'salvagePercent', label: 'Residual value %', type: 'number', min: 0, hint: `Books: ${sub.booksMethod === 'slm' ? `straight line over ${sub.usefulLifeYears} yrs` : `WDV ${sub.booksRate}%`}` },
     { key: 'vendorId', label: 'Vendor', type: 'select', options: opt.vendors(db) },
-    { key: 'invoiceNo', label: 'Invoice number', type: 'text' },
+    { key: 'invoiceNo', label: 'Invoice number (on the supplier bill)', type: 'text' },
     { key: 'poNo', label: 'PO number', type: 'text' },
     { key: 'grnNo', label: 'GRN number', type: 'text', hint: 'Goods receipt note from stores' },
     ...sub.fields.map((f, i) => ({ ...dynToSpec(f), section: i === 0 || sub.fields[i - 1].section !== f.section ? `${f.section} — ${sub.name}` : undefined })),
@@ -109,7 +111,7 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
       costCentreId: v.costCentreId as string | undefined, custodianId: v.custodianId as string | undefined, parentId: v.parentId as string | undefined,
       serialNo: String(v.serialNo ?? '').trim() || undefined, purchaseDate: v.purchaseDate as string | undefined, putToUseDate: (v.putToUseDate as string) || (v.purchaseDate as string | undefined),
       purchaseCost: Number(v.purchaseCost) || 0, vendorId: v.vendorId as string | undefined, invoiceNo: String(v.invoiceNo ?? '').trim() || undefined, poNo: String(v.poNo ?? '').trim() || undefined, grnNo: String(v.grnNo ?? '').trim() || undefined,
-      assetClass: (v.assetClass as Asset['assetClass']) || undefined, criticality: (v.criticality as Asset['criticality']) || undefined, manufactureDate: (v.manufactureDate as string) || undefined,
+      photos: (v.photos as string[] | undefined)?.length ? (v.photos as string[]) : undefined, assetClass: (v.assetClass as Asset['assetClass']) || undefined, criticality: (v.criticality as Asset['criticality']) || undefined, manufactureDate: (v.manufactureDate as string) || undefined,
       salvagePercent: Number(v.salvagePercent) || 0, fields: fieldsOut, tags: String(v.tags ?? '').split(',').map((t) => t.trim()).filter(Boolean), notes: String(v.notes ?? '').trim() || undefined,
       archived: asset?.archived ?? false, createdBy: asset?.createdBy ?? '', createdAt: asset?.createdAt ?? '',
     };

@@ -138,7 +138,7 @@ function RequestList({ mode }: { mode: 'inbox' | 'mine' | 'all' }) {
       <Modal open={!!act} onClose={() => setAct(null)} title={act?.approve ? `Approve ${act.r.no}` : `Reject ${act?.r.no}`} size="sm"
         footer={<><button className="btn" onClick={() => setAct(null)}>Cancel</button><button className={act?.approve ? 'btn btn-primary' : 'btn btn-danger'} onClick={doAct}>{act?.approve ? 'Approve' : 'Reject'}</button></>}>
         <p className="small" style={{ marginBottom: 10 }}>{act?.r.title}</p>
-        <Field label="Comments" optional={act?.approve} hint={act?.approve ? undefined : 'Required — the requester sees this'}><Textarea value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
+        <Field label="Comments" optional={act?.approve} hint={act?.approve ? undefined : 'Required — the requester sees this'}><Textarea value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} /></Field>
       </Modal>
       <ConfirmDialog open={!!cancel} title="Withdraw request?" message={`${cancel?.no} will be cancelled and approvers notified.`} confirmLabel="Withdraw"
         onConfirm={() => { if (cancel) { cancelRequest(cancel.id); toast({ type: 'success', title: 'Request withdrawn' }); } }} onClose={() => setCancel(null)} />
@@ -156,7 +156,8 @@ function Workflows() {
   const [err, setErr] = useState<string>();
   const save = () => {
     if (!edit) return;
-    if (!edit.name.trim()) { setErr('Name is required'); return; }
+    if (edit.name.trim().length < 3) { setErr(edit.name.trim() ? 'Name must be at least 3 characters' : 'Name is required'); return; }
+    if (edit.priority < 1 || edit.priority > 99) { setErr('Rule order must be between 1 and 99'); return; }
     if (edit.levels.some((l) => l.approverType !== 'branch_manager' && l.approverType !== 'department_head' && !l.approverId)) { setErr('Every level needs an approver'); return; }
     if (edit.minValue !== undefined && edit.maxValue !== undefined && edit.maxValue < edit.minValue) { setErr('Max value must be more than min value'); return; }
     upsert('workflows', { ...edit, id: edit.id || uid('wf') }, 'Approval workflow', edit.name);
@@ -180,11 +181,11 @@ function Workflows() {
         {edit && (
           <div className="stack">
             <div className="form-grid">
-              <Field label="Name" required className="full"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+              <Field label="Name" required className="full"><Input value={edit.name} maxLength={60} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
               <Field label="Request type" required><Select value={edit.requestType} onChange={(e) => setEdit({ ...edit, requestType: e.target.value as RequestType })}>{TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</Select></Field>
-              <Field label="Rule order" hint="Lower runs first when several match"><Input value={edit.priority} inputMode="numeric" onChange={(e) => setEdit({ ...edit, priority: Number(e.target.value.replace(/\D/g, '')) || 1 })} /></Field>
-              <Field label="Min value (₹)" optional><Input value={edit.minValue ?? ''} inputMode="numeric" onChange={(e) => setEdit({ ...edit, minValue: e.target.value ? Number(e.target.value.replace(/\D/g, '')) : undefined })} /></Field>
-              <Field label="Max value (₹)" optional><Input value={edit.maxValue ?? ''} inputMode="numeric" onChange={(e) => setEdit({ ...edit, maxValue: e.target.value ? Number(e.target.value.replace(/\D/g, '')) : undefined })} /></Field>
+              <Field label="Rule order" hint="Lower runs first when several match"><Input value={edit.priority} inputMode="numeric" maxLength={2} onChange={(e) => setEdit({ ...edit, priority: Number(e.target.value.replace(/\D/g, '')) || 1 })} /></Field>
+              <Field label="Min value (₹)" optional><Input value={edit.minValue ?? ''} inputMode="numeric" maxLength={11} onChange={(e) => setEdit({ ...edit, minValue: e.target.value ? Number(e.target.value.replace(/\D/g, '')) : undefined })} /></Field>
+              <Field label="Max value (₹)" optional><Input value={edit.maxValue ?? ''} inputMode="numeric" maxLength={11} onChange={(e) => setEdit({ ...edit, maxValue: e.target.value ? Number(e.target.value.replace(/\D/g, '')) : undefined })} /></Field>
             </div>
             <h4>Approval levels</h4>
             {edit.levels.map((l, i) => (

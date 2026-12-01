@@ -135,7 +135,7 @@ function ScanTab() {
           <Field label="Scanning at branch"><Select value={branch} onChange={(e) => { setBranch(e.target.value); setLocation(''); }}>{db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>
           <Field label="Location" optional><Select value={location} onChange={(e) => setLocation(e.target.value)}><option value="">—</option>{opt.locations(db, branch).map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}</Select></Field>
         </div>
-        <div className="scan-box"><Input autoFocus value={code} placeholder="e.g. IT-0001" onChange={(e) => setCode(e.target.value)} invalid={!!err} aria-label="Asset code" /><button className="btn btn-primary" disabled={!code.trim()}><Search size={15} /> Find</button></div>
+        <div className="scan-box"><Input autoFocus maxLength={200} value={code} placeholder="e.g. IT-0001" onChange={(e) => setCode(e.target.value)} invalid={!!err} aria-label="Asset code" /><button className="btn btn-primary" disabled={!code.trim()}><Search size={15} /> Find</button></div>
         {err && <div className="alert alert-danger small">{err}</div>}
         <p className="xs muted">Try: {db.assets.slice(0, 4).map((a) => <code key={a.id} style={{ marginRight: 6, cursor: 'pointer' }} onClick={() => setCode(a.code)}>{a.code}</code>)}</p>
       </form>
@@ -265,7 +265,7 @@ function AuditRun({ id }: { id: string }) {
         <form className="card card-pad stack" onSubmit={doScan}>
           <div className="form-grid">
             <Field label="Scanning at location"><Select value={loc} onChange={(e) => setLoc(e.target.value)}><option value="">(location not recorded)</option>{opt.locations(db, s.branchId).map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}</Select></Field>
-            <Field label="Scan / type asset ID or serial" error={err}><div className="scan-box"><input ref={input} className="input" autoFocus value={code} onChange={(e) => { setCode(e.target.value); setErr(undefined); }} placeholder="e.g. IT-0001" aria-label="Asset code" /><button className="btn btn-primary" disabled={!code.trim()}><ScanLine size={15} /> Record</button></div></Field>
+            <Field label="Scan / type asset ID or serial" error={err}><div className="scan-box"><input ref={input} className="input" autoFocus maxLength={200} value={code} onChange={(e) => { setCode(e.target.value); setErr(undefined); }} placeholder="e.g. IT-0001" aria-label="Asset code" /><button className="btn btn-primary" disabled={!code.trim()}><ScanLine size={15} /> Record</button></div></Field>
           </div>
           {last?.asset && (
             <div className={cx('scan-result', last.result)}>

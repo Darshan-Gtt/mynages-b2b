@@ -175,7 +175,7 @@ function Acks() {
           setResp(null);
         }}>{resp?.accept ? 'I have received it' : 'Reject'}</button></>}>
         <p className="small" style={{ marginBottom: 10 }}>{resp?.accept ? 'By accepting, you confirm you have received this asset in working condition and will take reasonable care of it.' : 'Tell your admin what is wrong (not received, damaged, wrong item).'}</p>
-        <Field label="Remarks" optional={resp?.accept}><Textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder={resp?.accept ? 'e.g. Received with charger and bag' : 'e.g. Screen has a crack'} /></Field>
+        <Field label="Remarks" optional={resp?.accept}><Textarea value={remarks} maxLength={500} onChange={(e) => setRemarks(e.target.value)} placeholder={resp?.accept ? 'e.g. Received with charger and bag' : 'e.g. Screen has a crack'} /></Field>
       </Modal>
     </>
   );

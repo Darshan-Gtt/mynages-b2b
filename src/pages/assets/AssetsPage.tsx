@@ -152,7 +152,7 @@ function AllAssets() {
             <Select value={bulkVal} onChange={(e) => setBulkVal(e.target.value)}><option value="">Select status</option>{db.statuses.filter((s) => !s.needsApproval).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
           </Field>
         ) : (
-          <Field label="Tag"><Input value={bulkVal} onChange={(e) => setBulkVal(e.target.value)} placeholder="e.g. audit-2026" /></Field>
+          <Field label="Tag" hint="Up to 30 characters — letters, numbers, - and _"><Input value={bulkVal} maxLength={30} onChange={(e) => setBulkVal(e.target.value.replace(/[^\p{L}\d _-]/gu, ''))} placeholder="e.g. audit-2026" /></Field>
         )}
       </Modal>
       <ConfirmDialog open={!!archiveIds} title={`Archive ${archiveIds?.length ?? 0} asset(s)?`} confirmLabel="Archive"

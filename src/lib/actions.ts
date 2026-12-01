@@ -7,8 +7,8 @@ import { getDb, nextNo, setDb } from './store';
 import { currentUserId } from './session';
 import { addDays, addMonths, fmtDate, fyOf, lowerLabel, today, uid } from './utils';
 import { booksChargeBetween } from './depreciation';
-import { coverageLabel, isServiceContract } from './compute';
-import type {
+import { coverageLabel, isServiceContract, reminderAt } from './compute';
+import type { ReminderPreset,
   Acknowledgement, Addition, Asset, AssetEvent, AuditItem, AuditSession, BrandTokens, Coverage, Db, DepRun, Doc,
   Expense, LedgerEntry, Notification, Obligation, Recurrence, Request, RequestType, ServiceLog, Task, Transfer, User,
 } from './types';
@@ -75,6 +75,29 @@ function patchAsset(d: Db, id: string, p: Partial<Asset>): Db {
 function isLocked(d: Db, date?: string) {
   if (!date) return false;
   return d.periods.some((p) => p.status === 'locked' && date >= p.start && date <= p.end);
+}
+
+/** Next occurrence of a repeating task / renewal, including user-picked custom dates. */
+function nextOf(x: { dueDate: string; dueTime?: string; recurrence: Recurrence; customDates?: string[] }): { dueDate: string; dueTime?: string; customDates?: string[]; recurrence?: Recurrence } | null {
+  if (x.recurrence === 'custom') {
+    const cur = `${x.dueDate}T${x.dueTime ?? '00:00'}`;
+    const rest = (x.customDates ?? []).filter((dd) => dd > cur).sort();
+    if (!rest.length) return null;
+    const [dd, tt] = rest[0].split('T');
+    return { dueDate: dd, dueTime: tt, customDates: rest.slice(1), recurrence: rest.length > 1 ? 'custom' : 'none' };
+  }
+  const nd = nextOccurrence(x.dueDate, x.recurrence);
+  return nd ? { dueDate: nd } : null;
+}
+
+/** Finds (or creates) the preset "N days before, at HH:mm". */
+export function presetFor(d: Db, days: number, time: string): { db: Db; id: string } {
+  const mins = days * 1440;
+  const hit = d.reminderPresets.find((p) => p.minutesBefore === mins && (p.atTime ?? '09:00') === time);
+  if (hit) return { db: d, id: hit.id };
+  const [h, m] = time.split(':').map(Number);
+  const p: ReminderPreset = { id: uid('rp'), label: `${days} day${days === 1 ? '' : 's'} before at ${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`, minutesBefore: mins, atTime: time };
+  return { db: { ...d, reminderPresets: [...d.reminderPresets, p] }, id: p.id };
 }
 
 export function nextOccurrence(date: string, r: Recurrence): string | null {
@@ -402,7 +425,7 @@ export function checkinAsset(checkoutId: string, condition: 'good' | 'damaged' |
 }
 
 // ---------- Coverage & renewals ----------
-export function saveCoverage(c: Coverage, createRenewal: boolean) {
+export function saveCoverage(c: Coverage, createRenewal: boolean | { days: number; time: string }) {
   if (!c.number.trim()) throw new ActionError('Policy / contract number is required');
   if (c.endDate < c.startDate) throw new ActionError('End date must be after the start date');
   setDb((d) => {
@@ -415,11 +438,14 @@ export function saveCoverage(c: Coverage, createRenewal: boolean) {
     if (linked) {
       next = { ...next, obligations: next.obligations.map((o) => (o.id === linked.id ? { ...o, dueDate: c.endDate, amount: c.cost ?? o.amount } : o)) };
     } else if (isNew && createRenewal) {
+      let reminders = c.type === 'insurance' ? ['rp_30d', 'rp_15d', 'rp_7d'] : ['rp_30d', 'rp_7d'];
+      let dueTime: string | undefined;
+      if (typeof createRenewal === 'object') { const r = presetFor(next, createRenewal.days, createRenewal.time); next = r.db; reminders = [r.id]; dueTime = createRenewal.time; }
       next = withObligation(next, {
         title: c.type === 'warranty' ? `Warranty expiry — ${a.name}` : `Renew ${lowerLabel(label)} — ${a.name}`,
         type: c.type === 'insurance' ? 'insurance_premium' : isServiceContract(c.type) ? 'amc_renewal' : 'warranty_expiry',
         assetId: a.id, branchId: a.branchId, dueDate: c.endDate, amount: c.type === 'warranty' ? undefined : c.cost,
-        recurrence: 'none', reminders: c.type === 'insurance' ? ['rp_30d', 'rp_15d', 'rp_7d'] : ['rp_30d', 'rp_7d'],
+        recurrence: 'none', reminders, dueTime, contactId: c.contactId,
         coverageId: c.id,
       });
     }
@@ -491,9 +517,9 @@ export function completeObligation(id: string, info: { paidOn: string; amount?: 
     if (info.amount && o.assetId) {
       next = { ...next, expenses: [{ id: uid('exp'), assetId: o.assetId, date: info.paidOn, type: o.type === 'insurance_premium' ? 'insurance' : o.type === 'amc_renewal' ? 'amc' : o.type === 'registration' || o.type === 'puc' ? 'registration' : 'other', amount: info.amount, reference: o.title, createdBy: me() }, ...next.expenses] };
     }
-    const nd = nextOccurrence(o.dueDate, o.recurrence);
+    const nd = nextOf(o);
     if (nd) {
-      created = { ...o, id: uid('obl'), dueDate: nd, status: 'open', completedAt: undefined, completedBy: undefined, snoozedUntil: undefined, createdAt: now() };
+      created = { ...o, ...nd, id: uid('obl'), status: 'open', completedAt: undefined, completedBy: undefined, snoozedUntil: undefined, createdAt: now() };
       next = { ...next, obligations: [created, ...next.obligations] };
     }
     return withLog(next, 'completed', 'Renewal', o.title, id);
@@ -551,8 +577,8 @@ export function setTaskStatus(id: string, status: Task['status']) {
     };
     if (t.assetId) next = withEvent(next, t.assetId, 'task', `Task "${t.title}" → ${status.replace('_', ' ')}`);
     if (done) {
-      const nd = nextOccurrence(t.dueDate, t.recurrence);
-      if (nd) next = withTask(next, { ...t, id: uid('tsk'), dueDate: nd, status: 'pending', completedAt: undefined, completedBy: undefined });
+      const nd = nextOf(t);
+      if (nd) next = withTask(next, { ...t, ...nd, id: uid('tsk'), status: 'pending', completedAt: undefined, completedBy: undefined });
     }
     return withLog(next, `status → ${status}`, 'Task', t.title, id);
   });
@@ -570,7 +596,7 @@ export function saveDoc(doc: Doc, file?: { name: string; size: number }) {
     let next: Db = { ...d, docs: isNew ? [saved, ...d.docs] : d.docs.map((x) => (x.id === doc.id ? saved : x)) };
     if (doc.ownerType === 'asset') next = withEvent(next, doc.ownerId, 'document', `Document ${isNew ? 'added' : 'updated'}: ${doc.title}`);
     if (isNew && doc.expiryDate) {
-      next = withObligation(next, { title: `${doc.title} expires`, type: 'licence', assetId: doc.ownerType === 'asset' ? doc.ownerId : undefined, dueDate: doc.expiryDate, reminders: ['rp_30d', 'rp_7d'] });
+      next = withObligation(next, { title: `${doc.title} expires`, type: 'licence', docId: doc.id, assetId: doc.ownerType === 'asset' ? doc.ownerId : undefined, dueDate: doc.expiryDate, reminders: ['rp_30d', 'rp_7d'] });
     }
     return withLog(next, isNew ? 'uploaded' : 'updated', 'Document', doc.title, doc.id);
   });
@@ -590,7 +616,8 @@ export function deleteDoc(id: string) {
   setDb((d) => {
     const doc = d.docs.find((x) => x.id === id);
     if (!doc) return d;
-    let next: Db = { ...d, docs: d.docs.filter((x) => x.id !== id), shareLinks: d.shareLinks.filter((s) => s.docId !== id) };
+    // the asset / vendor / branch it belonged to is not touched; its own expiry reminder is cancelled
+    let next: Db = { ...d, docs: d.docs.filter((x) => x.id !== id), shareLinks: d.shareLinks.filter((s) => s.docId !== id), obligations: d.obligations.map((o) => (o.docId === id && o.status === 'open' ? { ...o, status: 'cancelled' as const } : o)) };
     if (doc.ownerType === 'asset') next = withEvent(next, doc.ownerId, 'document', `Document deleted: ${doc.title}`);
     return withLog(next, 'deleted', 'Document', doc.title, id);
   });
@@ -979,14 +1006,14 @@ export function syncReminders() {
   setDb((d) => {
     let next = d;
     const presets = d.reminderPresets;
-    const items: { key: string; title: string; due: string; reminders: string[]; link: string; users: string[] }[] = [];
-    d.obligations.filter((o) => o.status === 'open' && (!o.snoozedUntil || o.snoozedUntil <= today())).forEach((o) => items.push({ key: o.id, title: o.title, due: o.dueDate, reminders: o.reminders, link: o.assetId ? `/assets/${o.assetId}#due` : '/renewals', users: o.notifyIds.length ? o.notifyIds : [o.createdBy] }));
-    d.tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress').forEach((t) => items.push({ key: t.id, title: t.title, due: t.dueDate, reminders: t.reminders, link: '/tasks', users: [t.assigneeId ?? t.createdBy] }));
+    const items: { key: string; title: string; due: string; time?: string; reminders: string[]; link: string; users: string[] }[] = [];
+    d.obligations.filter((o) => o.status === 'open' && (!o.snoozedUntil || o.snoozedUntil <= today())).forEach((o) => items.push({ key: o.id, title: o.title, due: o.dueDate, time: o.dueTime, reminders: o.reminders, link: o.assetId ? `/assets/${o.assetId}#due` : '/renewals', users: o.notifyIds.length ? o.notifyIds : [o.createdBy] }));
+    d.tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress').forEach((t) => items.push({ key: t.id, title: t.title, due: t.dueDate, time: t.dueTime, reminders: t.reminders, link: '/tasks', users: [t.assigneeId ?? t.createdBy] }));
     for (const it of items) {
-      const due = new Date(it.due + 'T09:00:00').getTime();
+      const due = new Date(`${it.due}T${it.time || '09:00'}:00`).getTime();
       const fired = it.reminders
         .map((id) => presets.find((p) => p.id === id))
-        .filter((p): p is NonNullable<typeof p> => !!p && due - p.minutesBefore * 60_000 <= Date.now())
+        .filter((p): p is NonNullable<typeof p> => !!p && reminderAt(p, it.due, it.time) <= Date.now())
         .sort((a, b) => a.minutesBefore - b.minutesBefore)[0];
       if (!fired) continue;
       const days = Math.round((due - Date.now()) / 86_400_000);

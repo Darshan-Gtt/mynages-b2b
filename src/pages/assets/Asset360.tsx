@@ -19,6 +19,7 @@ import { booksNbv, booksSchedule, itSchedule } from '../../lib/depreciation';
 import { addDays, cx, daysUntil, fileSize, fmtDate, fmtDateTime, inr, label as lbl, timeAgo, today, uid } from '../../lib/utils';
 import { AssetStatus, CoverageBadge, DateCell, ObligationBadge, Priority, TaskStatus } from '../../components/common';
 import { Badge, Empty, KV, RowMenu, Segmented } from '../../components/ui/Misc';
+import { PhotoStrip } from '../../components/ui/Pickers';
 import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { Input } from '../../components/ui/Form';
 import { QrCode as Qr } from '../../components/ui/Qr';
@@ -92,7 +93,7 @@ function Asset360({ a }: { a: Asset }) {
   const { c: collapsed, toggle, setAll } = useCollapsed();
   const [layout, setLayout] = useState<'columns' | 'table'>(() => (localStorage.getItem('mynages.b2b.a360.layout') as 'columns' | 'table') || 'columns');
   const [compactHead, setCompactHead] = useState(false);
-  const [confirm, setConfirm] = useState<null | { title: string; message: string; run: () => void; label?: string }>(null);
+  const [confirm, setConfirm] = useState<null | { title: string; message: string; run: () => void; label?: string; safe?: boolean }>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [docView, setDocView] = useState<Doc | null>(null);
   const [showAllTimeline, setShowAllTimeline] = useState(false);
@@ -192,6 +193,8 @@ function Asset360({ a }: { a: Asset }) {
   };
 
   const saveInline = () => {
+    if (inline === 'tags' && inlineVal.split(',').some((x) => x.trim().length > 30)) { toast({ type: 'error', title: 'Keep each tag under 30 characters' }); return; }
+    if (inline === 'tags' && inlineVal.split(',').filter((x) => x.trim()).length > 15) { toast({ type: 'error', title: 'Up to 15 tags per asset' }); return; }
     const next = inline === 'tags' ? { ...a, tags: inlineVal.split(',').map((x) => x.trim()).filter(Boolean) } : { ...a, notes: inlineVal.trim() || undefined };
     saveAsset(next, false);
     toast({ type: 'success', title: inline === 'tags' ? 'Tags updated' : 'Notes updated' });
@@ -212,6 +215,7 @@ function Asset360({ a }: { a: Asset }) {
             ['Asset class', a.assetClass && ASSET_CLASS_LABEL[a.assetClass]], ['Criticality', a.criticality && CRITICALITY_LABEL[a.criticality]], ['Manufactured', a.manufactureDate && fmtDate(a.manufactureDate)],
           ] as [string, string | undefined][] : []),
         ]} />
+        {!!a.photos?.length && <PhotoStrip photos={a.photos} />}
         {sub && sub.fields.length > 0 && (
           <div className="stack-sm">
             <span className="xs muted strong" style={{ textTransform: 'uppercase', letterSpacing: '.06em' }}>{sub.name} details</span>
@@ -221,7 +225,7 @@ function Asset360({ a }: { a: Asset }) {
         <div className="inline-edit">
           <span className="xs muted">Tags</span>
           {inline === 'tags' ? (
-            <div className="row"><Input autoFocus value={inlineVal} onChange={(e) => setInlineVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveInline(); if (e.key === 'Escape') setInline(null); }} placeholder="comma separated" /><button className="btn btn-sm btn-primary" onClick={saveInline}><Check size={14} /></button><button className="btn btn-sm btn-ghost" onClick={() => setInline(null)}><X size={14} /></button></div>
+            <div className="row"><Input autoFocus maxLength={300} value={inlineVal} onChange={(e) => setInlineVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveInline(); if (e.key === 'Escape') setInline(null); }} placeholder="comma separated" /><button className="btn btn-sm btn-primary" onClick={saveInline}><Check size={14} /></button><button className="btn btn-sm btn-ghost" onClick={() => setInline(null)}><X size={14} /></button></div>
           ) : (
             <div className="row-wrap">{a.tags.length ? a.tags.map((tg) => <Badge key={tg} tone="brand">{tg}</Badge>) : <span className="muted small">No tags</span>}{editable && <button className="btn btn-ghost btn-xs" onClick={() => { setInline('tags'); setInlineVal(a.tags.join(', ')); }}><Edit3 size={12} /> Edit</button>}</div>
           )}
@@ -229,7 +233,7 @@ function Asset360({ a }: { a: Asset }) {
         <div className="inline-edit">
           <span className="xs muted">Notes</span>
           {inline === 'notes' ? (
-            <div className="stack-sm"><textarea className="textarea" autoFocus value={inlineVal} onChange={(e) => setInlineVal(e.target.value)} /><div className="row"><button className="btn btn-sm btn-primary" onClick={saveInline}>Save notes</button><button className="btn btn-sm" onClick={() => setInline(null)}>Cancel</button></div></div>
+            <div className="stack-sm"><textarea className="textarea" autoFocus maxLength={1000} value={inlineVal} onChange={(e) => setInlineVal(e.target.value)} /><div className="row"><button className="btn btn-sm btn-primary" onClick={saveInline}>Save notes</button><button className="btn btn-sm" onClick={() => setInline(null)}>Cancel</button></div></div>
           ) : (
             <div className="row" style={{ alignItems: 'flex-start' }}><p className="small grow">{a.notes || <span className="muted">No notes</span>}</p>{editable && <button className="btn btn-ghost btn-xs" onClick={() => { setInline('notes'); setInlineVal(a.notes ?? ''); }}><Edit3 size={12} /> Edit</button>}</div>
           )}
@@ -315,7 +319,7 @@ function Asset360({ a }: { a: Asset }) {
           {openTasks.slice(0, 5).map((k) => (
             <div key={k.id} className={cx('task-row', taskOverdue(k) && 'overdue')}>
               <input type="checkbox" className="task-check" aria-label={`Mark "${k.title}" done`} disabled={!can('tasks', 'edit')} checked={false}
-                onChange={() => { setTaskStatus(k.id, 'done'); toast({ type: 'success', title: 'Task done', message: k.recurrence !== 'none' ? 'Next occurrence created' : k.title }); }} />
+                onChange={() => setConfirm({ title: 'Mark as done?', label: 'Yes, done', safe: true, message: `“${k.title}” moves to done.${k.recurrence !== 'none' ? ' The next one is created automatically.' : ''}`, run: () => { setTaskStatus(k.id, 'done'); toast({ type: 'success', title: 'Task done', message: k.recurrence !== 'none' ? 'Next occurrence created' : k.title }); } })} />
               <div className="grow" style={{ minWidth: 0 }}>
                 <b className="small ellipsis" style={{ display: 'block' }}>{k.title}</b>
                 <span className="xs muted">{userWithRole(db, k.assigneeId)} · {fmtDate(k.dueDate)}{k.dueTime ? ` ${k.dueTime}` : ''}</span>
@@ -604,7 +608,7 @@ function Asset360({ a }: { a: Asset }) {
 
       <header className={cx('a-head card', compactHead && 'compact')}>
         <div className="a-head-main">
-          <span className="a-photo" style={{ background: `linear-gradient(135deg, ${a.photoColor ?? 'var(--brand)'}, color-mix(in srgb, ${a.photoColor ?? 'var(--brand)'} 55%, #0F2D3D))` }}><CatIcon name={cat?.icon} size={compactHead ? 20 : 30} /></span>
+          <span className="a-photo" style={{ background: `linear-gradient(135deg, ${a.photoColor ?? 'var(--brand)'}, color-mix(in srgb, ${a.photoColor ?? 'var(--brand)'} 55%, #0F2D3D))`, overflow: 'hidden' }}>{a.photos?.length ? <img src={a.photos[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <CatIcon name={cat?.icon} size={compactHead ? 20 : 30} />}</span>
           <div className="a-id">
             <div className="row-wrap" style={{ gap: 8 }}>
               <h1>{a.name}</h1>
@@ -688,7 +692,7 @@ function Asset360({ a }: { a: Asset }) {
 
       <DocViewer doc={docView} onClose={() => setDocView(null)} onDelete={(d) => confirmDel('Delete document?', `${d.title} and all its versions will be deleted.`, () => { deleteDoc(d.id); setDocView(null); toast({ type: 'success', title: 'Document deleted' }); })} />
 
-      <ConfirmDialog open={!!confirm} title={confirm?.title ?? ''} message={confirm?.message ?? ''} confirmLabel={confirm?.label}
+      <ConfirmDialog open={!!confirm} title={confirm?.title ?? ''} message={confirm?.message ?? ''} confirmLabel={confirm?.label} danger={!confirm?.safe}
         onConfirm={() => { try { confirm?.run(); } catch (e) { toast({ type: 'error', title: e instanceof Error ? e.message : 'Could not complete' }); } }} onClose={() => setConfirm(null)} />
     </div>
   );

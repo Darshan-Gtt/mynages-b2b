@@ -11,6 +11,7 @@ import { applyBrand } from '../lib/branding';
 import { DEMO_OTP, sleep } from '../lib/utils';
 import { withLog } from '../lib/actions';
 import { syncReminders } from '../lib/actions';
+import { RX } from '../lib/rules';
 
 function findUser(id: string) {
   const t = id.trim().toLowerCase().replace(/\s/g, '');
@@ -41,7 +42,7 @@ export function LoginPage() {
     e.preventDefault();
     const v = ident.trim();
     if (!v) { setErr('Enter your work email or mobile number'); return; }
-    if (!v.includes('@') && !/^(\+?91)?[6-9]\d{9}$/.test(v.replace(/\s/g, ''))) { setErr('Enter a valid work email or 10-digit mobile number'); return; }
+    if (v.includes('@') ? !RX.email.test(v) : !/^(\+?91)?[6-9]\d{9}$/.test(v.replace(/[\s-]/g, ''))) { setErr(v.includes('@') ? 'Enter a valid work email, e.g. name@company.com' : 'Enter a valid work email or 10-digit mobile number'); return; }
     setLoading(true); await sleep(700); setLoading(false);
     setErr(undefined); setStep('otp');
     toast({ type: 'info', title: 'If this account exists, we have sent an OTP', message: `Demo OTP: ${DEMO_OTP}` });
@@ -80,7 +81,7 @@ export function LoginPage() {
             <form className="stack" onSubmit={sendOtp} noValidate>
               <div><h2 style={{ fontSize: '1.4rem' }}>Sign in</h2><p className="muted small">Use your work email or mobile. We’ll send a one-time password — there is no password to remember.</p></div>
               <Field label="Work email or mobile" htmlFor="li-id" error={err}>
-                <Input id="li-id" autoFocus autoComplete="username" placeholder="you@company.com or 98XXXXXXXX" value={ident} invalid={!!err} onChange={(e) => { setIdent(e.target.value); setErr(undefined); }} />
+                <Input id="li-id" autoFocus autoComplete="username" placeholder="you@company.com or 98XXXXXXXX" maxLength={80} value={ident} invalid={!!err} onChange={(e) => { setIdent(e.target.value); setErr(undefined); }} />
               </Field>
               <SubmitButton loading={loading} className="btn-block">Send OTP <ArrowRight size={16} /></SubmitButton>
               <div className="row" style={{ gap: 8 }}>
@@ -151,13 +152,13 @@ function RecoveryModal({ open, onClose }: { open: boolean; onClose: () => void }
   return (
     <Modal open={open} onClose={reset} title="Account recovery" subtitle="Changed your mobile number? Verify your work email, then your new mobile." size="sm">
       {step === 0 && (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!email.includes('@')) { setErr('Enter your work email'); return; } setErr(undefined); setStep(1); toast({ type: 'info', title: 'OTP sent to your email', message: `Demo OTP: ${DEMO_OTP}` }); }}>
-          <Field label={<><Mail size={14} /> Work email</>} error={err}><Input value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!RX.email.test(email.trim())) { setErr(email.trim() ? 'Enter a valid work email, e.g. name@company.com' : 'Enter your work email'); return; } setErr(undefined); setStep(1); toast({ type: 'info', title: 'OTP sent to your email', message: `Demo OTP: ${DEMO_OTP}` }); }}>
+          <Field label={<><Mail size={14} /> Work email</>} error={err}><Input value={email} inputMode="email" maxLength={80} autoCapitalize="off" onChange={(e) => { setEmail(e.target.value.replace(/\s/g, '')); setErr(undefined); }} /></Field>
           <SubmitButton>Send email OTP</SubmitButton>
         </form>
       )}
       {step === 1 && (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (otp !== DEMO_OTP) { setErr('That code is incorrect'); return; } setErr(undefined); setOtp(''); setStep(2); }}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (otp.length < 6) { setErr('Enter the 6-digit code'); return; } if (otp !== DEMO_OTP) { setErr('That code is incorrect'); return; } setErr(undefined); setOtp(''); setStep(2); }}>
           <Field label="Email OTP" error={err}><OtpInput value={otp} onChange={setOtp} autoFocus /></Field>
           <SubmitButton>Verify email</SubmitButton>
         </form>
@@ -165,7 +166,7 @@ function RecoveryModal({ open, onClose }: { open: boolean; onClose: () => void }
       {step === 2 && (
         <form className="stack" onSubmit={(e) => {
           e.preventDefault();
-          if (!/^[6-9]\d{9}$/.test(mobile)) { setErr('Enter a valid 10-digit mobile'); return; }
+          if (!/^[6-9]\d{9}$/.test(mobile)) { setErr('Enter a valid 10-digit mobile starting with 6–9'); return; }
           const u = findUser(email);
           if (u) setDb((d) => withLog({ ...d, users: d.users.map((x) => (x.id === u.id ? { ...x, mobile } : x)) }, 'recovered account', 'User', `${u.email}: mobile updated`, u.id));
           toast({ type: 'success', title: 'Recovery complete', message: 'If the email matches an account, its mobile was updated and the change was logged. Sign in again.' });

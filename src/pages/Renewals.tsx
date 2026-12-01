@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BellRing, CalendarCheck, Edit3, Moon, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { BellRing, CalendarCheck, CheckCheck, Edit3, Moon, Phone, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { useDb } from '../lib/store';
 import { scopedAssetIds, useCan, useCurrentUser } from '../lib/session';
-import { cancelObligation, removeRow, snoozeObligation } from '../lib/actions';
+import { cancelObligation, completeObligation, removeRow, snoozeObligation } from '../lib/actions';
 import { nameOf, nextReminderDate, obligationState } from '../lib/compute';
 import { addDays, fmtDateTime, inr, label, today } from '../lib/utils';
 import { DataTable } from '../components/ui/DataTable';
@@ -25,7 +25,18 @@ export function RenewalsPage() {
   const { open } = useEditors();
   const [params, setParams] = useSearchParams();
   const view = (params.get('view') as View) ?? 'upcoming';
-  const [confirm, setConfirm] = useState<null | { title: string; message: string; run: () => void; label?: string }>(null);
+  const [confirm, setConfirm] = useState<null | { title: string; message: string; run: () => void; label?: string; safe?: boolean }>(null);
+  const askPaid = (sel: Obligation[], clear: () => void) => {
+    const os = sel.filter((o) => o.status === 'open');
+    if (!os.length) { toast({ type: 'info', title: 'Those items are already completed or cancelled' }); return; }
+    const money = os.reduce((sum, o) => sum + (o.assetId ? o.amount ?? 0 : 0), 0);
+    const repeats = os.filter((o) => o.recurrence !== 'none').length;
+    setConfirm({
+      title: `Mark ${os.length} as renewed / paid?`, label: `Yes, complete ${os.length}`, safe: true,
+      message: `${os.length} item${os.length > 1 ? 's are' : ' is'} marked renewed / paid today${money ? `; ${inr(money)} is added to asset expenses` : ''}.${repeats ? ` ${repeats} repeating item${repeats > 1 ? 's get' : ' gets'} the next one created.` : ''} To record a different date or amount, use “Renewed” on a single row.`,
+      run: () => { os.forEach((o) => completeObligation(o.id, { paidOn: today(), amount: o.amount })); clear(); },
+    });
+  };
   const ids = scopedAssetIds(db, user);
   const all = useMemo(() => db.obligations.filter((o) => (!o.assetId || ids.has(o.assetId)) && (user?.scopeType !== 'branch' || !o.branchId || o.branchId === user.scopeId)), [db.obligations, ids, user]);
   const rows = all.filter((o) => {
@@ -59,7 +70,10 @@ export function RenewalsPage() {
           { id: 'subscriptions', label: 'Subscriptions', count: count('subscriptions') },
         ]} />
       </div>
+      {view === 'subscriptions' && <p className="small muted" style={{ marginBottom: 10 }}>Reminders of type “Subscription renewal” — software licences, cloud, SaaS tools. Mark auto-renewing ones so you get time to cancel.</p>}
       <DataTable rows={rows} rowKey={(o) => o.id} exportName={`renewals-${view}`} initialQuery={params.get('q') ?? undefined}
+        selectable={can('renewals', 'edit') && view !== 'completed'}
+        bulkActions={(sel, clear) => <button className="btn btn-sm" onClick={() => askPaid(sel, clear)}><CheckCheck size={14} /> Mark renewed / paid</button>}
         search={(o) => [o.title, nameOf.asset(db, o.assetId), label(o.type)].join(' ')}
         filters={[
           { key: 'type', label: 'Type', options: OBLIGATION_TYPES.map((t) => ({ value: t.id, label: t.label })), test: (o, v) => o.type === v },
@@ -68,14 +82,15 @@ export function RenewalsPage() {
         initialSort={{ key: 'due', dir: view === 'completed' ? 'desc' : 'asc' }}
         empty={<Empty icon={<BellRing size={20} />} title={view === 'overdue' ? 'Nothing overdue' : 'Nothing here'}>{can('renewals', 'create') && view !== 'completed' && <button className="btn btn-primary btn-sm" onClick={() => open({ kind: 'obligation' })}><Plus size={14} /> Add renewal</button>}</Empty>}
         columns={[
-          { key: 'title', header: 'Item', render: (o) => <span><b className="small">{o.title}</b><span className="cell-sub" style={{ display: 'block' }}>{OBLIGATION_TYPES.find((t) => t.id === o.type)?.label}{o.recurrence !== 'none' && <> · <Repeat size={10} style={{ display: 'inline' }} /> {label(o.recurrence)}</>}{o.autoRenew ? ' · auto-renew' : ''}</span></span>, sort: (o) => o.title, exportValue: (o) => o.title },
+          { key: 'title', header: 'Item', render: (o) => <span><b className="small">{o.title}</b><span className="cell-sub" style={{ display: 'block' }}>{o.type === 'custom' && o.customType ? o.customType : OBLIGATION_TYPES.find((t) => t.id === o.type)?.label}{o.recurrence !== 'none' && <> · <Repeat size={10} style={{ display: 'inline' }} /> {label(o.recurrence)}</>}{o.autoRenew ? ' · auto-renew' : ''}</span></span>, sort: (o) => o.title, exportValue: (o) => o.title },
           { key: 'asset', header: 'Linked to', render: (o) => (o.assetId ? <AssetLink id={o.assetId} /> : <span className="small">{o.branchId ? nameOf.branch(db, o.branchId) : 'Company'}</span>), exportValue: (o) => (o.assetId ? nameOf.asset(db, o.assetId) : nameOf.branch(db, o.branchId)) },
-          { key: 'due', header: 'Due', render: (o) => <DateCell d={o.dueDate} warnDays={7} />, sort: (o) => o.dueDate, exportValue: (o) => o.dueDate },
+          { key: 'due', header: 'Due', render: (o) => <span><DateCell d={o.dueDate} warnDays={7} />{o.dueTime && <span className="cell-sub" style={{ display: 'block' }}>{o.dueTime}</span>}</span>, sort: (o) => o.dueDate, exportValue: (o) => o.dueDate },
           { key: 'amt', header: 'Amount', className: 'num', render: (o) => (o.amount ? inr(o.amount) : '—'), sort: (o) => o.amount ?? 0, exportValue: (o) => o.amount },
-          { key: 'who', header: 'Reminds', render: (o) => <span className="small">{o.notifyIds.map((id) => nameOf.user(db, id).split(' ')[0]).join(', ')}<span className="cell-sub" style={{ display: 'block' }}>{o.status === 'open' ? (nextReminderDate(db, o.dueDate, o.reminders) ? `Next ${fmtDateTime(nextReminderDate(db, o.dueDate, o.reminders))}` : 'All reminders sent') : '—'}</span></span> },
+          { key: 'who', header: 'Reminds', render: (o) => <span className="small">{o.notifyIds.map((id) => nameOf.user(db, id).split(' ')[0]).join(', ')}<span className="cell-sub" style={{ display: 'block' }}>{o.status === 'open' ? (nextReminderDate(db, o.dueDate, o.reminders, o.dueTime) ? `Next ${fmtDateTime(nextReminderDate(db, o.dueDate, o.reminders, o.dueTime))}` : 'All reminders sent') : '—'}</span></span> },
           { key: 'st', header: 'Status', render: (o) => <ObligationBadge o={o} />, sort: (o) => obligationState(o), exportValue: (o) => obligationState(o) },
           { key: 'a', header: '', className: 'actions', render: (o) => (
             <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+              {o.contactId && db.contacts.find((c) => c.id === o.contactId) && <a className="btn btn-sm btn-icon" href={`tel:${db.contacts.find((c) => c.id === o.contactId)!.phone.replace(/\s/g, '')}`} aria-label={`Call ${db.contacts.find((c) => c.id === o.contactId)!.name}`} title={`Call ${db.contacts.find((c) => c.id === o.contactId)!.name}`}><Phone size={13} /></a>}
               {o.status === 'open' && can('renewals', 'edit') && <button className="btn btn-sm" onClick={() => open({ kind: 'completeObligation', obligation: o })}><CalendarCheck size={13} /> Renewed</button>}
               <RowMenu items={[
                 { label: 'Snooze until tomorrow', icon: <Moon size={14} />, onClick: () => { snoozeObligation(o.id, addDays(today(), 1)); toast({ type: 'info', title: 'Snoozed' }); }, hidden: o.status !== 'open' || !can('renewals', 'edit') },
@@ -88,7 +103,7 @@ export function RenewalsPage() {
         ]}
       />
       <p className="xs muted" style={{ marginTop: 10 }}>Reminders are delivered in-app (and by email where enabled). Completing or cancelling an item cancels its pending reminders. <Badge tone="neutral">Calendar view — planned (P1)</Badge></p>
-      <ConfirmDialog open={!!confirm} title={confirm?.title ?? ''} message={confirm?.message ?? ''} confirmLabel={confirm?.label} onConfirm={() => { confirm?.run(); toast({ type: 'success', title: 'Done' }); }} onClose={() => setConfirm(null)} />
+      <ConfirmDialog open={!!confirm} title={confirm?.title ?? ''} message={confirm?.message ?? ''} confirmLabel={confirm?.label} danger={!confirm?.safe} onConfirm={() => { confirm?.run(); toast({ type: 'success', title: 'Done' }); }} onClose={() => setConfirm(null)} />
     </Guard>
   );
 }

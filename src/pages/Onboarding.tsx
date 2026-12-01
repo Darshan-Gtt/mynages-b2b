@@ -10,6 +10,7 @@ import { APPROVED_FONTS, THEME_PRESETS, checkBrand, previewStyle, isHex } from '
 import { MODULES, INDUSTRY_TEMPLATES } from '../data/masters';
 import { cx, readFileAsDataUrl, sleep, uid } from '../lib/utils';
 import type { BrandTokens, Branch } from '../lib/types';
+import { checkValue } from '../lib/rules';
 
 const MODULE_DESC: Record<string, string> = {
   documents: 'Invoices, policies, certificates per asset', renewals: 'Renewals, taxes, subscriptions with reminders', tasks: 'Assign and track work',
@@ -36,7 +37,8 @@ export function OnboardingPage() {
 
   const next = () => {
     if (step === 1) {
-      const e = { name: branch.name.trim() ? undefined : 'Branch name is required', code: branch.code.trim() ? undefined : 'Code is required', city: branch.city.trim() ? undefined : 'City is required', pin: branch.pin && !/^\d{6}$/.test(branch.pin) ? 'PIN must be 6 digits' : undefined };
+      const chk = (key: string, label: string, val: string, req: boolean) => (!val.trim() ? (req ? `${label} is required` : undefined) : checkValue(key, label, 'text', val.trim()));
+      const e = { name: chk('name', 'Branch name', branch.name, true), code: chk('code', 'Code', branch.code, true), city: chk('city', 'City', branch.city, true), pin: chk('pin', 'PIN', branch.pin, false), address: chk('address', 'Address', branch.address, false), state: chk('state', 'State', branch.state, false) };
       setBErr(e);
       if (Object.values(e).some(Boolean)) return;
     }
@@ -45,6 +47,7 @@ export function OnboardingPage() {
 
   const finish = async () => {
     if (!isHex(brand.primary) || !isHex(brand.secondary)) { toast({ type: 'error', title: 'Enter valid hex colours' }); return; }
+    if (brand.displayName.trim().length < 2) { toast({ type: 'error', title: 'Enter a display name (at least 2 characters)' }); return; }
     setLoading(true);
     let logoUrl = brand.logo;
     if (logo?.file) logoUrl = await readFileAsDataUrl(logo.file);
@@ -102,12 +105,12 @@ export function OnboardingPage() {
             <>
               <div><h2>Your first branch</h2><p className="muted small">Head office, plant, warehouse or store. Add more branches, locations and departments later.</p></div>
               <div className="form-grid">
-                <Field label="Branch name" required error={bErr.name}><Input value={branch.name} invalid={!!bErr.name} onChange={(e) => setBranch({ ...branch, name: e.target.value })} /></Field>
-                <Field label="Code" required error={bErr.code} hint="Used in reports, e.g. PUN-HQ"><Input value={branch.code} invalid={!!bErr.code} onChange={(e) => setBranch({ ...branch, code: e.target.value.toUpperCase() })} /></Field>
+                <Field label="Branch name" required error={bErr.name}><Input value={branch.name} maxLength={80} invalid={!!bErr.name} onChange={(e) => setBranch({ ...branch, name: e.target.value })} /></Field>
+                <Field label="Code" required error={bErr.code} hint="Used in reports, e.g. PUN-HQ"><Input value={branch.code} maxLength={24} invalid={!!bErr.code} onChange={(e) => setBranch({ ...branch, code: e.target.value.replace(/[^A-Za-z0-9/_-]/g, '').toUpperCase() })} /></Field>
                 <Field label="Type"><Select value={branch.type} onChange={(e) => setBranch({ ...branch, type: e.target.value as Branch['type'] })}>{['head_office', 'hospital', 'office', 'plant', 'warehouse', 'store', 'lab'].map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}</Select></Field>
-                <Field label="City" required error={bErr.city}><Input value={branch.city} invalid={!!bErr.city} onChange={(e) => setBranch({ ...branch, city: e.target.value })} /></Field>
-                <Field label="Address" className="full"><Input value={branch.address} onChange={(e) => setBranch({ ...branch, address: e.target.value })} /></Field>
-                <Field label="State"><Input value={branch.state} onChange={(e) => setBranch({ ...branch, state: e.target.value })} /></Field>
+                <Field label="City" required error={bErr.city}><Input value={branch.city} maxLength={50} invalid={!!bErr.city} onChange={(e) => setBranch({ ...branch, city: e.target.value })} /></Field>
+                <Field label="Address" className="full" error={bErr.address}><Input value={branch.address} maxLength={200} invalid={!!bErr.address} onChange={(e) => setBranch({ ...branch, address: e.target.value })} /></Field>
+                <Field label="State" error={bErr.state}><Input value={branch.state} maxLength={50} invalid={!!bErr.state} onChange={(e) => setBranch({ ...branch, state: e.target.value })} /></Field>
                 <Field label="PIN code" error={bErr.pin}><Input value={branch.pin} inputMode="numeric" maxLength={6} invalid={!!bErr.pin} onChange={(e) => setBranch({ ...branch, pin: e.target.value.replace(/\D/g, '') })} /></Field>
               </div>
               <div className="alert alert-info small">Currency INR · Time zone Asia/Kolkata · Financial year April–March. Change these in Settings → Workspace.</div>
@@ -131,7 +134,7 @@ export function OnboardingPage() {
                     <Field label="Primary colour"><div className="row"><input type="color" value={brand.primary} onChange={(e) => setBrand({ ...brand, primary: e.target.value.toUpperCase() })} aria-label="Primary colour" style={{ width: 40, height: 36, border: 0, padding: 0, background: 'none' }} /><Input value={brand.primary} onChange={(e) => setBrand({ ...brand, primary: e.target.value })} invalid={!isHex(brand.primary)} /></div></Field>
                     <Field label="Sidebar colour"><div className="row"><input type="color" value={brand.secondary} onChange={(e) => setBrand({ ...brand, secondary: e.target.value.toUpperCase() })} aria-label="Sidebar colour" style={{ width: 40, height: 36, border: 0, padding: 0, background: 'none' }} /><Input value={brand.secondary} onChange={(e) => setBrand({ ...brand, secondary: e.target.value })} invalid={!isHex(brand.secondary)} /></div></Field>
                     <Field label="Font"><Select value={brand.font} onChange={(e) => setBrand({ ...brand, font: e.target.value })}>{APPROVED_FONTS.map((f) => <option key={f}>{f}</option>)}</Select></Field>
-                    <Field label="Display name"><Input value={brand.displayName} onChange={(e) => setBrand({ ...brand, displayName: e.target.value })} /></Field>
+                    <Field label="Display name" required><Input value={brand.displayName} maxLength={40} onChange={(e) => setBrand({ ...brand, displayName: e.target.value })} /></Field>
                   </div>
                   {report.messages.map((m) => <div key={m} className="alert alert-warning xs">{m}</div>)}
                 </div>

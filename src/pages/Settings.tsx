@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { setDb, useDb } from '../lib/store';
 import { useCan, useCurrentUser } from '../lib/session';
-import { publishBrand, restoreBrand, saveBrandDraft, upsert, withLog } from '../lib/actions';
+import { ActionError, publishBrand, restoreBrand, saveBrandDraft, upsert, withLog } from '../lib/actions';
 import { APPROVED_FONTS, THEME_PRESETS, checkBrand, contrast, isHex, previewStyle } from '../lib/branding';
 import { cx, fmtDateTime, label, readFileAsDataUrl, uid } from '../lib/utils';
 import { Badge, Empty, PageHeader, RouteTabs, Segmented } from '../components/ui/Misc';
@@ -19,6 +19,7 @@ import { TenantLogo } from '../components/layout/TenantLogo';
 import { DataTable } from '../components/ui/DataTable';
 import { MODULES, ICONS, INDUSTRY_TEMPLATES, CATEGORIES, SUBCATEGORIES } from '../data/masters';
 import type { BrandTokens, Category, FieldDef, FieldType, ReminderPreset, StatusDef, Subcategory } from '../lib/types';
+import { AssetTypesDesigner } from './AssetTypes';
 
 export function SettingsPage() {
   const { tab = 'profile' } = useParams();
@@ -32,7 +33,7 @@ export function SettingsPage() {
         { to: '/settings/workspace', label: 'Workspace', hidden: !admin },
         { to: '/settings/branding', label: 'Branding & appearance', hidden: !admin },
         { to: '/settings/security', label: 'Security', hidden: !admin },
-        { to: '/settings/categories', label: 'Categories & field designer', hidden: !admin },
+        { to: '/settings/categories', label: 'Categories & subcategories', hidden: !admin },
         { to: '/settings/statuses', label: 'Statuses & approvals', hidden: !admin },
         { to: '/settings/reminders', label: 'Reminder presets', hidden: !admin },
         { to: '/settings/templates', label: 'Templates & country pack', hidden: !admin },
@@ -156,7 +157,7 @@ function Branding() {
       <div className="stack">
         <div className="card card-pad stack">
           <div className="row between"><h3><Palette size={16} style={{ display: 'inline', verticalAlign: -3 }} /> Identity</h3><Badge tone={differsFromLive ? 'warning' : 'success'}>{differsFromLive ? 'Unpublished changes' : `Live · v${s.brandingPublished.version}`}</Badge></div>
-          <Field label="App display name" required><Input value={t.displayName} onChange={(e) => set({ displayName: e.target.value })} maxLength={40} /></Field>
+          <Field label="App display name" required error={t.displayName.trim().length < 2 ? 'Enter at least 2 characters' : undefined}><Input value={t.displayName} invalid={t.displayName.trim().length < 2} onChange={(e) => set({ displayName: e.target.value })} maxLength={40} /></Field>
           <div className="grid-2">
             <Field label="Logo (light background)" hint="PNG / JPG / SVG · 1 MB">{t.logo ? <div className="file-pill"><img src={t.logo} alt="" style={{ height: 26, maxWidth: 120, objectFit: 'contain' }} /><span className="grow" /><button className="btn btn-ghost btn-xs" onClick={() => set({ logo: undefined })}>Remove</button></div> : <FileDrop onChange={(f) => upload('logo', f)} accept=".png,.jpg,.jpeg,.svg" maxMb={1} hint="1 MB max" />}</Field>
             <Field label="Logo (dark sidebar)" optional>{t.logoDark ? <div className="file-pill" style={{ background: 'var(--side)' }}><img src={t.logoDark} alt="" style={{ height: 26, maxWidth: 120, objectFit: 'contain' }} /><span className="grow" /><button className="btn btn-ghost btn-xs" style={{ color: '#fff' }} onClick={() => set({ logoDark: undefined })}>Remove</button></div> : <FileDrop onChange={(f) => upload('logoDark', f)} accept=".png,.jpg,.jpeg,.svg" maxMb={1} hint="Falls back to the light logo" />}</Field>
@@ -273,149 +274,9 @@ function Security() {
 
 const FIELD_TYPES: FieldType[] = ['text', 'number', 'currency', 'date', 'select', 'multiselect', 'boolean', 'textarea'];
 
+/** Categories → types → details: see AssetTypes.tsx (plain-language designer with live form preview). */
 function Categories() {
-  const db = useDb();
-  const toast = useToast();
-  const [catId, setCatId] = useState(db.categories[0]?.id);
-  const [subId, setSubId] = useState<string | undefined>(db.subcategories.find((s) => s.categoryId === db.categories[0]?.id)?.id);
-  const [catEdit, setCatEdit] = useState<Category | 'new' | null>(null);
-  const [subEdit, setSubEdit] = useState<Subcategory | 'new' | null>(null);
-  const [fieldEdit, setFieldEdit] = useState<FieldDef | 'new' | null>(null);
-  const [del, setDel] = useState<null | { kind: 'cat' | 'sub' | 'field'; id: string; name: string }>(null);
-  const sub = db.subcategories.find((s) => s.id === subId);
-  const subs = db.subcategories.filter((s) => s.categoryId === catId);
-  useEffect(() => { if (!subs.some((s) => s.id === subId)) setSubId(subs[0]?.id); }, [catId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const saveSub = (s: Subcategory, msg: string) => { setDb((d) => withLog({ ...d, subcategories: d.subcategories.map((x) => (x.id === s.id ? s : x)) }, 'updated', 'Field designer', `${s.name}: ${msg}`)); };
-  const move = (i: number, dir: -1 | 1) => {
-    if (!sub) return;
-    const f = [...sub.fields];
-    const j = i + dir;
-    if (j < 0 || j >= f.length) return;
-    [f[i], f[j]] = [f[j], f[i]];
-    saveSub({ ...sub, fields: f }, 'reordered fields');
-  };
-  const curCat = catEdit && catEdit !== 'new' ? catEdit : undefined;
-  const curSub = subEdit && subEdit !== 'new' ? subEdit : undefined;
-  const curField = fieldEdit && fieldEdit !== 'new' ? fieldEdit : undefined;
-  return (
-    <div className="designer">
-      <div className="card">
-        <div className="card-head"><h3>Categories</h3><button className="btn btn-sm" onClick={() => setCatEdit('new')}><Plus size={14} /> Add</button></div>
-        <div className="card-body designer-list">
-          {[...db.categories].sort((a, b) => a.sortOrder - b.sortOrder).map((c) => (
-            <button key={c.id} className={cx('designer-item', c.id === catId && 'on')} onClick={() => setCatId(c.id)}>
-              <span className="icon-tile sm"><CatIcon name={c.icon} size={15} /></span>
-              <span className="grow"><b className="small">{c.name}</b><span className="xs muted" style={{ display: 'block' }}>{c.codePrefix}-#### · {db.assets.filter((a) => a.categoryId === c.id).length} assets</span></span>
-              <span className="row" style={{ gap: 2 }} onClick={(e) => e.stopPropagation()}>
-                <button className="btn btn-ghost btn-xs btn-icon" aria-label={`Edit ${c.name}`} onClick={() => setCatEdit(c)}><Edit3 size={12} /></button>
-                <button className="btn btn-ghost btn-xs btn-icon" aria-label={`Delete ${c.name}`} onClick={() => db.assets.some((a) => a.categoryId === c.id) ? toast({ type: 'error', title: 'Category has assets', message: 'Move or delete them first' }) : setDel({ kind: 'cat', id: c.id, name: c.name })}><Trash2 size={12} /></button>
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="card">
-        <div className="card-head"><h3>Subcategories</h3><button className="btn btn-sm" disabled={!catId} onClick={() => setSubEdit('new')}><Plus size={14} /> Add</button></div>
-        <div className="card-body designer-list">
-          {subs.length === 0 && <Empty small icon={<Grid3x3 size={18} />} title="No subcategories" />}
-          {subs.map((s) => (
-            <button key={s.id} className={cx('designer-item', s.id === subId && 'on')} onClick={() => setSubId(s.id)}>
-              <span className="grow"><b className="small">{s.name}</b><span className="xs muted" style={{ display: 'block' }}>{s.fields.length} fields{s.requiresCalibration ? ` · calibration ${s.calibrationMonths}m` : ''}</span></span>
-              <span className="row" style={{ gap: 2 }} onClick={(e) => e.stopPropagation()}>
-                <button className="btn btn-ghost btn-xs btn-icon" aria-label={`Edit ${s.name}`} onClick={() => setSubEdit(s)}><Edit3 size={12} /></button>
-                <button className="btn btn-ghost btn-xs btn-icon" aria-label={`Delete ${s.name}`} onClick={() => db.assets.some((a) => a.subcategoryId === s.id) ? toast({ type: 'error', title: 'Subcategory has assets' }) : setDel({ kind: 'sub', id: s.id, name: s.name })}><Trash2 size={12} /></button>
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="card">
-        <div className="card-head"><span className="icon-tile sm"><SlidersHorizontal size={15} /></span><h3>Field designer{sub ? ` — ${sub.name}` : ''}</h3>{sub && <button className="btn btn-primary btn-sm" onClick={() => setFieldEdit('new')}><Plus size={14} /> Add field</button>}</div>
-        <div className="card-body stack-sm">
-          {!sub ? <Empty small icon={<SlidersHorizontal size={18} />} title="Choose a subcategory" /> : (
-            <>
-              <p className="xs muted">Base fields (name, serial, location, custodian, purchase, cost…) appear on every asset. These fields are added for <b>{sub.name}</b> only — the Add Asset form updates immediately.</p>
-              {sub.fields.length === 0 && <Empty small icon={<SlidersHorizontal size={18} />} title="No extra fields" />}
-              {sub.fields.map((f, i) => (
-                <div key={f.id} className="field-row">
-                  <span className="xs muted">{i + 1}</span>
-                  <span style={{ minWidth: 0 }}><b className="small">{f.label}</b>{f.required && <span className="text-danger"> *</span>}<span className="xs muted" style={{ display: 'block' }}>{f.key}{f.options ? ` · ${f.options.length} options` : ''}{f.unit ? ` · ${f.unit}` : ''}</span></span>
-                  <span className="hide-sm"><Badge>{f.type}</Badge></span>
-                  <span className="xs muted hide-sm ellipsis">{f.section}</span>
-                  <span className="hide-sm">{f.showInList && <Badge tone="brand">list</Badge>}</span>
-                  <span className="row" style={{ gap: 2 }}>
-                    <button className="btn btn-ghost btn-xs btn-icon" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp size={12} /></button>
-                    <button className="btn btn-ghost btn-xs btn-icon" aria-label="Move down" disabled={i === sub.fields.length - 1} onClick={() => move(i, 1)}><ArrowDown size={12} /></button>
-                    <button className="btn btn-ghost btn-xs btn-icon" aria-label="Edit field" onClick={() => setFieldEdit(f)}><Edit3 size={12} /></button>
-                    <button className="btn btn-ghost btn-xs btn-icon" aria-label="Delete field" onClick={() => setDel({ kind: 'field', id: f.id, name: f.label })}><Trash2 size={12} /></button>
-                  </span>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-      </div>
-
-      <FormDrawer<Record<string, unknown>> open={!!catEdit} onClose={() => setCatEdit(null)} title={curCat ? 'Edit category' : 'Add category'}
-        fields={[
-          { key: 'name', label: 'Name', type: 'text', required: true },
-          { key: 'codePrefix', label: 'Asset ID prefix', type: 'text', required: true, hint: 'e.g. IT → IT-0001', validate: (v, f) => (!/^[A-Z]{2,5}$/.test(String(v)) ? '2–5 capital letters' : db.categories.some((c) => c.codePrefix === v && c.id !== f.id) ? 'Prefix already used' : undefined) },
-          { key: 'icon', label: 'Icon', type: 'select', required: true, options: ICONS.map((i) => ({ value: i, label: i })) },
-          { key: 'sortOrder', label: 'Order', type: 'number', min: 1 },
-        ]}
-        initial={curCat ? { ...curCat } : { icon: 'package', sortOrder: db.categories.length + 1, codePrefix: '' }}
-        before={(v) => <div className="row" style={{ marginBottom: 12 }}><span className="icon-tile"><CatIcon name={String(v.icon)} /></span><span className="small muted">Icon preview</span></div>}
-        onSubmit={(v) => { const row = { ...(curCat ?? {}), ...v, codePrefix: String(v.codePrefix).toUpperCase(), sortOrder: Number(v.sortOrder) || 1, id: curCat?.id ?? uid('cat') } as Category; upsert('categories', row, 'Category', row.name); setCatId(row.id); toast({ type: 'success', title: curCat ? 'Category updated' : 'Category added' }); setCatEdit(null); }} />
-
-      <FormDrawer<Record<string, unknown>> open={!!subEdit} onClose={() => setSubEdit(null)} title={curSub ? 'Edit subcategory' : 'Add subcategory'}
-        fields={[
-          { key: 'name', label: 'Name', type: 'text', required: true, full: true },
-          { key: 'usefulLifeYears', label: 'Useful life (years)', type: 'number', required: true, min: 1 },
-          { key: 'booksMethod', label: 'Books method', type: 'select', required: true, options: [{ value: 'slm', label: 'Straight line' }, { value: 'wdv', label: 'Written-down value' }] },
-          { key: 'booksRate', label: 'WDV rate %', type: 'number', min: 0, showIf: (v) => v.booksMethod === 'wdv' },
-          { key: 'itBlockId', label: 'Income-Tax block', type: 'select', required: true, options: db.itBlocks.map((b) => ({ value: b.id, label: `${b.code} · ${b.rate}%` })) },
-          { key: 'requiresCalibration', label: 'Calibration', type: 'checkbox', hint: 'Requires periodic calibration' },
-          { key: 'calibrationMonths', label: 'Calibration every (months)', type: 'number', min: 1, required: (v) => !!v.requiresCalibration, showIf: (v) => !!v.requiresCalibration },
-        ]}
-        initial={curSub ? { ...curSub } : { usefulLifeYears: 5, booksMethod: 'slm', booksRate: 0, itBlockId: db.itBlocks[0]?.id, requiresCalibration: false }}
-        onSubmit={(v) => {
-          const row = { ...(curSub ?? { fields: [] }), ...v, categoryId: curSub?.categoryId ?? catId, usefulLifeYears: Number(v.usefulLifeYears), booksRate: Number(v.booksRate) || 0, calibrationMonths: v.calibrationMonths ? Number(v.calibrationMonths) : undefined, id: curSub?.id ?? uid('sub') } as Subcategory;
-          upsert('subcategories', row, 'Subcategory', row.name); setSubId(row.id); toast({ type: 'success', title: curSub ? 'Subcategory updated' : 'Subcategory added', message: 'Now add its fields' }); setSubEdit(null);
-        }} />
-
-      <FormDrawer<Record<string, unknown>> open={!!fieldEdit} onClose={() => setFieldEdit(null)} title={curField ? `Edit field — ${curField.label}` : 'Add field'}
-        fields={[
-          { key: 'label', label: 'Label', type: 'text', required: true, effect: (v) => (curField ? {} : { key: String(v).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') }) },
-          { key: 'key', label: 'Key', type: 'text', required: true, disabled: !!curField, hint: 'Used in exports and imports', validate: (v) => (!/^[a-z][a-z0-9_]*$/.test(String(v)) ? 'lowercase letters, numbers, _' : sub?.fields.some((f) => f.key === v && f.id !== curField?.id) ? 'Key already used' : undefined) },
-          { key: 'type', label: 'Type', type: 'select', required: true, options: FIELD_TYPES.map((t) => ({ value: t, label: label(t) })) },
-          { key: 'options', label: 'Options (one per line)', type: 'textarea', required: (v) => v.type === 'select' || v.type === 'multiselect', showIf: (v) => v.type === 'select' || v.type === 'multiselect' },
-          { key: 'unit', label: 'Unit', type: 'text', placeholder: 'km, kVA, hrs', showIf: (v) => v.type === 'number' },
-          { key: 'section', label: 'Section', type: 'text', required: true, placeholder: 'Specifications' },
-          { key: 'helpText', label: 'Help text', type: 'text', full: true },
-          { key: 'required', label: 'Mandatory', type: 'checkbox', hint: 'Mandatory' },
-          { key: 'showInList', label: 'Show in list', type: 'checkbox', hint: 'Show in asset lists' },
-          { key: 'searchable', label: 'Searchable', type: 'checkbox', hint: 'Included in global search' },
-        ]}
-        initial={curField ? { ...curField, options: (curField.options ?? []).join('\n') } : { type: 'text', section: 'Specifications', required: false, label: '', key: '' }}
-        onSubmit={(v) => {
-          if (!sub) return;
-          const f: FieldDef = { id: curField?.id ?? uid('fd'), key: String(v.key), label: String(v.label), type: v.type as FieldType, required: !!v.required, section: String(v.section), unit: (v.unit as string) || undefined, helpText: (v.helpText as string) || undefined, showInList: !!v.showInList, searchable: !!v.searchable, options: v.type === 'select' || v.type === 'multiselect' ? String(v.options ?? '').split('\n').map((x) => x.trim()).filter(Boolean) : undefined };
-          saveSub({ ...sub, fields: curField ? sub.fields.map((x) => (x.id === f.id ? f : x)) : [...sub.fields, f] }, `${curField ? 'edited' : 'added'} field ${f.label}`);
-          toast({ type: 'success', title: curField ? 'Field updated' : 'Field added', message: `The ${sub.name} form now ${curField ? 'uses' : 'asks for'} “${f.label}”` });
-          setFieldEdit(null);
-        }} />
-
-      <ConfirmDialog open={!!del} title={`Delete ${del?.kind === 'cat' ? 'category' : del?.kind === 'sub' ? 'subcategory' : 'field'}?`}
-        message={del?.kind === 'field' ? `“${del.name}” is removed from the form. Values already saved on assets are kept in exports.` : `${del?.name} will be deleted.`}
-        onConfirm={() => {
-          if (!del) return;
-          if (del.kind === 'cat') setDb((d) => withLog({ ...d, categories: d.categories.filter((c) => c.id !== del.id), subcategories: d.subcategories.filter((s) => s.categoryId !== del.id) }, 'deleted', 'Category', del.name));
-          if (del.kind === 'sub') setDb((d) => withLog({ ...d, subcategories: d.subcategories.filter((s) => s.id !== del.id) }, 'deleted', 'Subcategory', del.name));
-          if (del.kind === 'field' && sub) saveSub({ ...sub, fields: sub.fields.filter((f) => f.id !== del.id) }, `deleted field ${del.name}`);
-          toast({ type: 'success', title: 'Deleted' });
-        }} onClose={() => setDel(null)} />
-    </div>
-  );
+  return <AssetTypesDesigner />;
 }
 
 function Statuses() {
@@ -458,7 +319,12 @@ function Reminders() {
   const toast = useToast();
   const [edit, setEdit] = useState<ReminderPreset | 'new' | null>(null);
   const cur = edit && edit !== 'new' ? edit : undefined;
-  const UNITS: Record<string, number> = { minutes: 1, hours: 60, days: 1440, weeks: 10080, months: 43200 };
+  const presetLabel = (v: Record<string, unknown>) => {
+    const n = Number(v.n);
+    if (!n) return '';
+    if (v.mode === 'days') { if (!v.time) return ''; const [h, m] = String(v.time).split(':').map(Number); return `${n} day${n > 1 ? 's' : ''} before at ${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; }
+    return `${n} ${v.mode === 'hours' ? 'hour' : 'minute'}${n > 1 ? 's' : ''} before`;
+  };
   return (
     <>
       <DataTable rows={[...db.reminderPresets].sort((a, b) => a.minutesBefore - b.minutesBefore)} rowKey={(p) => p.id} onRowClick={(p) => setEdit(p)}
@@ -472,13 +338,21 @@ function Reminders() {
         ]} />
       <FormDrawer<Record<string, unknown>> open={!!edit} onClose={() => setEdit(null)} title={cur ? 'Edit preset' : 'Custom reminder preset'}
         fields={[
-          { key: 'n', label: 'Number', type: 'number', required: true, min: 0 },
-          { key: 'unit', label: 'Unit', type: 'select', required: true, options: Object.keys(UNITS).map((u) => ({ value: u, label: u })) },
-          { key: 'label', label: 'Label', type: 'text', required: true, full: true, placeholder: 'e.g. 2 months before at 10:00 AM' },
+          { key: 'mode', label: 'Remind', type: 'select', required: true, full: true, options: [{ value: 'days', label: 'Days before, at a time I choose' }, { value: 'hours', label: 'Hours before the due time' }, { value: 'minutes', label: 'Minutes before the due time' }] },
+          { key: 'n', label: 'How many', type: 'number', required: true, min: 1, validate: (x, v) => (v.mode === 'days' ? (Number(x) > 365 ? 'At most 365 days' : undefined) : v.mode === 'hours' ? (Number(x) > 72 ? 'At most 72 hours' : undefined) : Number(x) > 600 ? 'At most 600 minutes' : undefined) },
+          { key: 'time', label: 'At what time', type: 'time', required: (v) => v.mode === 'days', showIf: (v) => v.mode === 'days', hint: 'Pick hour, minutes and AM / PM' },
           { key: 'isDefault', label: 'Default', type: 'checkbox', hint: 'Default for new items' },
         ]}
-        initial={cur ? { n: cur.minutesBefore >= 1440 ? cur.minutesBefore / 1440 : cur.minutesBefore, unit: cur.minutesBefore >= 1440 ? 'days' : 'minutes', label: cur.label, isDefault: cur.isDefault } : { n: 2, unit: 'months', label: '2 months before at 9:00 AM' }}
-        onSubmit={(v) => { const row: ReminderPreset = { id: cur?.id ?? uid('rp'), label: String(v.label), minutesBefore: Number(v.n) * UNITS[String(v.unit)], isDefault: !!v.isDefault }; upsert('reminderPresets', row, 'Reminder preset', row.label); toast({ type: 'success', title: 'Preset saved' }); setEdit(null); }} />
+        initial={cur ? (cur.minutesBefore >= 1440 && cur.minutesBefore % 1440 === 0 ? { mode: 'days', n: cur.minutesBefore / 1440, time: cur.atTime ?? '09:00', isDefault: cur.isDefault } : cur.minutesBefore >= 60 && cur.minutesBefore % 60 === 0 ? { mode: 'hours', n: cur.minutesBefore / 60, isDefault: cur.isDefault } : { mode: 'minutes', n: cur.minutesBefore, isDefault: cur.isDefault }) : { mode: 'days', n: 2, time: '09:00' }}
+        after={(v) => { const l = presetLabel(v); return l ? <p className="small" style={{ marginTop: 12 }}>🔔 Preview: <b>{l}</b></p> : null; }}
+        onSubmit={(v) => {
+          const n = Number(v.n);
+          const mins = v.mode === 'days' ? n * 1440 : v.mode === 'hours' ? n * 60 : n;
+          const atTime = v.mode === 'days' ? String(v.time) : undefined;
+          if (db.reminderPresets.some((p) => p.id !== cur?.id && p.minutesBefore === mins && (p.atTime ?? (mins % 1440 === 0 ? '09:00' : undefined)) === atTime)) throw new ActionError('That reminder already exists');
+          const row: ReminderPreset = { id: cur?.id ?? uid('rp'), label: presetLabel(v)!, minutesBefore: mins, atTime, isDefault: !!v.isDefault };
+          upsert('reminderPresets', row, 'Reminder preset', row.label); toast({ type: 'success', title: 'Preset saved', message: row.label }); setEdit(null);
+        }} />
     </>
   );
 }
@@ -550,7 +424,7 @@ function FinancialYear() {
     <div className="card card-pad stack" style={{ maxWidth: 720 }}>
       <dl className="kv"><dt>Financial year</dt><dd>April – March</dd><dt>Current FY</dt><dd>{db.periods[0]?.fy}</dd><dt>Locked periods</dt><dd>{db.periods.filter((p) => p.status === 'locked').length} of 12</dd></dl>
       <Field label="Backdated entry threshold (days)" hint="Ledger entries dated earlier than this are flagged in the Backdated report">
-        <Input value={db.settings.backdateThresholdDays} inputMode="numeric" onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '')) || 0; setDb((d) => ({ ...d, settings: { ...d.settings, backdateThresholdDays: n } })); }} onBlur={() => toast({ type: 'success', title: 'Threshold saved' })} style={{ width: 120 }} />
+        <Input value={db.settings.backdateThresholdDays} inputMode="numeric" onChange={(e) => { const n = Math.min(3650, Number(e.target.value.replace(/\D/g, '').slice(0, 4)) || 0); setDb((d) => ({ ...d, settings: { ...d.settings, backdateThresholdDays: n } })); }} onBlur={() => toast({ type: 'success', title: 'Threshold saved' })} style={{ width: 120 }} />
       </Field>
       <Field label="Books depreciation convention" hint="Changing it recalculates every book value. Already-posted depreciation runs are not changed — differences show in the Mismatch report.">
         <Select value={db.settings.depConvention ?? 'monthly'} onChange={(e) => { const v = e.target.value as 'monthly' | 'daily'; setDb((d) => ({ ...d, settings: { ...d.settings, depConvention: v } })); toast({ type: 'success', title: 'Depreciation convention saved', message: v === 'daily' ? 'Pro-rata by days in use (Schedule II)' : 'A started month counts in full' }); }} style={{ maxWidth: 420 }}>
