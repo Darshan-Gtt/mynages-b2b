@@ -83,15 +83,15 @@ function ActiveEditor({ state, onClose }: { state: EditorState; onClose: () => v
       const isNew = !c;
       const fields: FieldSpec<V>[] = [
         assetField(state.assetId ?? c?.assetId),
-        { key: 'type', label: 'Type', type: 'select', required: true, options: [{ value: 'warranty', label: 'Warranty' }, { value: 'extended_warranty', label: 'Extended warranty' }, { value: 'amc', label: 'AMC contract' }, { value: 'insurance', label: 'Insurance policy' }] },
+        { key: 'type', label: 'Type', type: 'select', required: true, options: [{ value: 'warranty', label: 'Warranty' }, { value: 'extended_warranty', label: 'Extended warranty' }, { value: 'amc', label: 'AMC — service visits' }, { value: 'cmc', label: 'CMC — comprehensive (parts + labour)' }, { value: 'insurance', label: 'Insurance policy' }] },
         { key: 'policyType', label: 'Policy type', type: 'select', required: true, options: POLICY_TYPES.map((p) => ({ value: p, label: p })), showIf: (v) => v.type === 'insurance' },
-        { key: 'vendorId', label: 'Provider / insurer', type: 'select', required: true, options: (v) => opt.vendors(db, v.type === 'insurance' ? ['insurer'] : undefined) },
+        { key: 'vendorId', label: 'Provider / insurer', type: 'select', required: true, options: (v) => opt.vendors(db, v.type === 'insurance' ? ['insurer'] : v.type === 'cmc' ? ['cmc_provider', 'amc_provider', 'supplier'] : undefined) },
         { key: 'number', label: 'Policy / contract no.', type: 'text', required: true },
         { key: 'startDate', label: 'Start date', type: 'date', required: true },
         { key: 'endDate', label: 'End date', type: 'date', required: true, validate: (val, v) => (val && v.startDate && String(val) <= String(v.startDate) ? 'Must be after the start date' : undefined) },
         { key: 'cost', label: 'Premium / contract value', type: 'currency', min: 0, showIf: (v) => v.type !== 'warranty' },
         { key: 'sumInsured', label: 'Sum insured', type: 'currency', min: 0, showIf: (v) => v.type === 'insurance' },
-        { key: 'visitsPerYear', label: 'Service visits per year', type: 'number', min: 0, showIf: (v) => v.type === 'amc' },
+        { key: 'visitsPerYear', label: 'Service visits per year', type: 'number', min: 0, showIf: (v) => v.type === 'amc' || v.type === 'cmc' },
         { key: 'notes', label: 'Notes', type: 'textarea' },
         ...(isNew ? [{ key: 'createRenewal', label: 'Renewal reminder', type: 'checkbox', hint: 'Create a renewal reminder on the end date (30 & 7 days before)' } as FieldSpec<V>] : []),
       ];

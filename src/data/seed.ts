@@ -4,14 +4,15 @@ import type {
   Scan, ServiceLog, Settings, Task, Transfer, User, Vendor, Workflow, Acknowledgement, ComplianceItem, Addition, DepRun, ShareLink, BrandTokens,
 } from '../lib/types';
 import { CATEGORIES, IT_BLOCKS, MODULES, REMINDER_PRESETS, ROLES, STATUSES, SUBCATEGORIES, INDUSTRY_TEMPLATES } from './masters';
-import { addDays, addMonths, fyOf, fyStart, isoDate, today } from '../lib/utils';
+import { addDays, addMonths, fyOf, fyStart, isoDate, lowerLabel, today } from '../lib/utils';
 import { booksChargeBetween } from '../lib/depreciation';
+import { HEALTHCARE_CATEGORIES, HEALTHCARE_IT_BLOCKS, HEALTHCARE_SUBCATEGORIES } from './healthcare';
 
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
-const T = () => today();
-const d = (n: number) => addDays(T(), n);
-const ts = (n: number, h = 11) => `${d(n)}T${String(h).padStart(2, '0')}:20:00`;
+export const T = () => today();
+export const d = (n: number) => addDays(T(), n);
+export const ts = (n: number, h = 11) => `${d(n)}T${String(h).padStart(2, '0')}:20:00`;
 
 const DEFAULT_BRAND: BrandTokens = {
   displayName: 'Acme Engineering', primary: '#14B8A6', secondary: '#0F2D3D', accent: '#F4C76B', mode: 'light', font: 'Poppins', radius: 'rounded',
@@ -20,7 +21,7 @@ const DEFAULT_BRAND: BrandTokens = {
   emailFooter: 'Acme Engineering Pvt Ltd — asset management powered by Mynages',
 };
 
-function baseSettings(company: Settings['company'], enabled: string[]): Settings {
+export function baseSettings(company: Settings['company'], enabled: string[]): Settings {
   return {
     company,
     regional: { language: 'English', currency: 'INR', timeZone: 'Asia/Kolkata', dateFormat: 'DD MMM YYYY', fyStartMonth: 4 },
@@ -40,14 +41,17 @@ function baseSettings(company: Settings['company'], enabled: string[]): Settings
   };
 }
 
-function common(): Pick<Db, 'roles' | 'statuses' | 'reminderPresets' | 'itBlocks' | 'categories' | 'subcategories'> {
+/** Masters every company starts with. Healthcare gets the medical category pack instead of the corporate one. */
+export function common(industry?: string): Pick<Db, 'roles' | 'statuses' | 'reminderPresets' | 'itBlocks' | 'categories' | 'subcategories'> {
+  const hc = industry === 'Healthcare';
   return {
     roles: structuredClone(ROLES), statuses: structuredClone(STATUSES), reminderPresets: structuredClone(REMINDER_PRESETS),
-    itBlocks: structuredClone(IT_BLOCKS), categories: structuredClone(CATEGORIES), subcategories: structuredClone(SUBCATEGORIES),
+    itBlocks: structuredClone(hc ? [...IT_BLOCKS, ...HEALTHCARE_IT_BLOCKS] : IT_BLOCKS),
+    categories: structuredClone(hc ? HEALTHCARE_CATEGORIES : CATEGORIES), subcategories: structuredClone(hc ? HEALTHCARE_SUBCATEGORIES : SUBCATEGORIES),
   };
 }
 
-function periodsFor(fy0: string): Period[] {
+export function periodsFor(fy0: string): Period[] {
   const out: Period[] = [];
   for (let i = 0; i < 12; i++) {
     const start = addMonths(fy0, i);
@@ -69,7 +73,7 @@ export function createEmptyDb(company?: { name: string; slug: string; industry: 
   settings.brandingPublished.publishedBy = owner.id;
   settings.plan = { name: 'To be assigned', contractNo: '—', validTill: d(30), limits: { users: 25, branches: 1, assets: 2000, storageGb: 50 } };
   return {
-    version: DB_VERSION, settings, ...common(), users: [owner], branches: [], locations: [], departments: [], costCentres: [], clientOrgs: [],
+    version: DB_VERSION, settings, ...common(c.industry), users: [owner], branches: [], locations: [], departments: [], costCentres: [], clientOrgs: [],
     items: [], assets: [], events: [], coverages: [], obligations: [], tasks: [], docs: [], shareLinks: [], vendors: [], contacts: [],
     assetContacts: [], checkouts: [], transfers: [], acks: [], workflows: [], requests: [], schedules: [], serviceLogs: [], calibrations: [],
     expenses: [], additions: [], periods: periodsFor(fyStart(T())), ledger: [], depRuns: [], scans: [], auditSessions: [], compliance: [],
@@ -291,7 +295,7 @@ export function createSampleDb(): Db {
     const a = assets.find((x) => x.id === c.assetId)!;
     const label = c.type === 'insurance' ? `${c.policyType} policy` : c.type === 'amc' ? 'AMC' : 'Warranty';
     const notify = a.branchId === 'b_ck' ? ['u_pooja', 'u_amit'] : a.categoryId === 'cat_it' ? ['u_rohit'] : ['u_meera'];
-    O(`ob_${c.id}`, c.type === 'warranty' ? `Warranty expiry — ${a.name}` : `Renew ${label.toLowerCase()} — ${a.name}`, c.type === 'insurance' ? 'insurance_premium' : c.type === 'amc' ? 'amc_renewal' : 'warranty_expiry',
+    O(`ob_${c.id}`, c.type === 'warranty' ? `Warranty expiry — ${a.name}` : `Renew ${lowerLabel(label)} — ${a.name}`, c.type === 'insurance' ? 'insurance_premium' : c.type === 'amc' ? 'amc_renewal' : 'warranty_expiry',
       Math.round((new Date(c.endDate).getTime() - new Date(d(0)).getTime()) / 86_400_000),
       { assetId: a.id, branchId: a.branchId, amount: c.type === 'warranty' ? undefined : c.cost, coverageId: c.id, notifyIds: notify, reminders: c.type === 'insurance' ? ['rp_30d', 'rp_15d', 'rp_7d'] : ['rp_30d', 'rp_7d'], contactId: c.vendorId === 'v_icici' ? 'c_ashwini' : c.vendorId === 'v_atlas' ? 'c_nikhil' : c.vendorId === 'v_kirloskar' ? 'c_santosh' : undefined });
   }
@@ -452,7 +456,7 @@ export function createSampleDb(): Db {
     { id: 'tr1', no: 'TRF-0001', assetId: 'a_lap6', fromBranchId: 'b_hq', toBranchId: 'b_bl', fromLocationId: 'l_hq_store', toLocationId: 'l_bl_ws', toDepartmentId: 'dp_rnd', toCustodianId: 'u_neha', scope: 'inter_unit', source: 'manual', date: d(-295), reason: 'New hire at Bengaluru R&D', status: 'completed', createdAt: ts(-296), createdBy: 'u_rohit' },
     { id: 'tr2', no: 'TRF-0002', assetId: 'a_mm2', fromBranchId: 'b_ck', toBranchId: 'b_bl', fromLocationId: 'l_ck_util', toLocationId: 'l_bl_lab2', scope: 'inter_unit', source: 'manual', date: d(-210), reason: 'Prototype testing at R&D', status: 'completed', createdAt: ts(-212), createdBy: 'u_pooja' },
     { id: 'tr3', no: 'TRF-0003', assetId: 'a_cal3', fromBranchId: 'b_ck', toBranchId: 'b_ck', fromLocationId: 'l_ck_qc', toLocationId: 'l_ck_l1', toCustodianId: 'u_farhan', scope: 'intra_unit', source: 'manual', date: d(-120), reason: 'Moved to Line 1 for in-process checks', status: 'completed', createdAt: ts(-120), createdBy: 'u_lakshmi' },
-    { id: 'tr4', no: 'TRF-0004', assetId: 'a_lap2', fromBranchId: 'b_hq', toBranchId: 'b_hq', fromLocationId: 'l_hq_store', toLocationId: 'l_hq_it', toCustodianId: 'u_sneha', scope: 'intra_unit', source: 'assignment', date: d(-11), reason: 'Issued to new joiner', status: 'completed', createdAt: ts(-11), createdBy: 'u_rohit' },
+    { id: 'tr4', no: 'TRF-0004', assetId: 'a_lap2', fromBranchId: 'b_hq', toBranchId: 'b_hq', fromLocationId: 'l_hq_store', toLocationId: 'l_hq_it', toCustodianId: 'u_sneha', scope: 'intra_unit', source: 'assignment', date: d(-10), reason: 'Issued to new joiner', status: 'completed', createdAt: ts(-10), createdBy: 'u_rohit' },
     { id: 'tr5', no: 'TRF-0005', assetId: 'a_proj2', fromBranchId: 'b_mu', toBranchId: 'b_hq', fromLocationId: 'l_mu_conf', toLocationId: 'l_hq_conf', scope: 'inter_unit', source: 'audit', date: d(-400), reason: 'Found at HQ during annual audit', status: 'completed', createdAt: ts(-400), createdBy: 'u_vikram' },
     { id: 'tr6', no: 'TRF-0006', assetId: 'a_cal1', fromBranchId: 'b_ck', toBranchId: 'b_bl', fromLocationId: 'l_ck_qc', toLocationId: 'l_bl_lab1', toCustodianId: 'u_kiran', scope: 'inter_unit', source: 'manual', date: d(3), reason: 'Needed for fixture validation at R&D for 2 months', requestId: 'req2', status: 'pending', createdAt: ts(-1), createdBy: 'u_kiran' },
   ];
@@ -614,6 +618,6 @@ export function createSampleDb(): Db {
   return { ...partial, depRuns, ledger, notifications, counters: { ...partial.counters, FAL: ln } };
 }
 
-function u(id: string, name: string, email: string, mobile: string, designation: string, employeeCode: string, role: User['role'], scopeType: User['scopeType'], scopeId: string | undefined, branchId: string, departmentId: string, status: User['status'] = 'active'): User {
+export function u(id: string, name: string, email: string, mobile: string, designation: string, employeeCode: string, role: User['role'], scopeType: User['scopeType'], scopeId: string | undefined, branchId: string, departmentId: string, status: User['status'] = 'active'): User {
   return { id, name, email, mobile, designation, employeeCode, role, scopeType, scopeId, branchId, departmentId, status, createdAt: '2024-04-01T10:00:00', lastActiveAt: status === 'active' ? new Date(Date.now() - Math.random() * 5 * 86_400_000).toISOString() : undefined };
 }

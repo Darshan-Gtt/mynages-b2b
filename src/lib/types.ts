@@ -35,7 +35,7 @@ export interface User {
   createdAt: string;
 }
 
-export type BranchType = 'head_office' | 'office' | 'plant' | 'warehouse' | 'store' | 'lab';
+export type BranchType = 'head_office' | 'office' | 'plant' | 'warehouse' | 'store' | 'lab' | 'hospital';
 
 export interface Branch {
   id: ID;
@@ -183,6 +183,12 @@ export interface Asset {
   vendorId?: ID;
   invoiceNo?: string;
   poNo?: string;
+  /** Goods receipt note number (hospital stores). */
+  grnNo?: string;
+  /** Healthcare: life-support or not, and how critical the device is. */
+  assetClass?: AssetClass;
+  criticality?: Criticality;
+  manufactureDate?: string;
   salvagePercent: number;
   fields: Record<string, string | number | boolean | string[]>;
   tags: string[];
@@ -197,6 +203,10 @@ export interface Asset {
   updatedAt?: string;
 }
 
+export type DepConvention = 'monthly' | 'daily';
+export type AssetClass = 'life_support' | 'non_life_support';
+export type Criticality = 'mission_critical' | 'critical' | 'non_critical';
+
 export interface AssetEvent {
   id: ID;
   assetId: ID;
@@ -210,7 +220,8 @@ export interface AssetEvent {
 }
 
 // ---------- Coverage ----------
-export type CoverageType = 'warranty' | 'extended_warranty' | 'amc' | 'insurance';
+/** cmc = comprehensive maintenance contract (parts + labour), common for medical equipment. */
+export type CoverageType = 'warranty' | 'extended_warranty' | 'amc' | 'cmc' | 'insurance';
 
 export interface Coverage {
   id: ID;
@@ -329,7 +340,7 @@ export interface ShareLink {
 export interface Vendor {
   id: ID;
   name: string;
-  type: 'supplier' | 'service_provider' | 'amc_provider' | 'calibration_agency' | 'insurer' | 'dealer' | 'other';
+  type: 'supplier' | 'service_provider' | 'amc_provider' | 'cmc_provider' | 'maintenance_vendor' | 'calibration_agency' | 'insurer' | 'dealer' | 'other';
   gstin?: string;
   phone: string;
   email: string;
@@ -655,6 +666,10 @@ export interface BrandVersion {
 }
 
 export interface Settings {
+  /** Books depreciation: a started month counts in full ("monthly") or pro-rata by days ("daily", Schedule II). */
+  depConvention?: DepConvention;
+  /** Asset ID format. "category" = IT-0001; "org_branch_category" = SHMYSME0001 (org + branch + category + number). */
+  assetCode?: { pattern: 'category' | 'org_branch_category'; orgCode?: string };
   company: {
     name: string;
     slug: string;

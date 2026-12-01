@@ -5,12 +5,32 @@
  */
 import { getDb, nextNo, setDb } from './store';
 import { currentUserId } from './session';
-import { addDays, addMonths, fmtDate, fyOf, today, uid } from './utils';
+import { addDays, addMonths, fmtDate, fyOf, lowerLabel, today, uid } from './utils';
 import { booksChargeBetween } from './depreciation';
+import { coverageLabel, isServiceContract } from './compute';
 import type {
   Acknowledgement, Addition, Asset, AssetEvent, AuditItem, AuditSession, BrandTokens, Coverage, Db, DepRun, Doc,
   Expense, LedgerEntry, Notification, Obligation, Recurrence, Request, RequestType, ServiceLog, Task, Transfer, User,
 } from './types';
+
+/**
+ * Next asset ID. Default: category prefix + number (IT-0001). Hospitals use org + branch + category + number
+ * (SH + MYS + ME + 0001 = SHMYSME0001), counted per branch and category.
+ */
+export function nextAssetCode(d: Db, a: Pick<Asset, 'categoryId' | 'branchId'>): { no: string; counters: Record<string, number> } {
+  const cat = d.categories.find((c) => c.id === a.categoryId);
+  const prefix = cat?.codePrefix ?? 'AST';
+  const fmt = d.settings.assetCode;
+  if (fmt?.pattern === 'org_branch_category') {
+    const branch = d.branches.find((b) => b.id === a.branchId)?.code ?? 'XX';
+    const series = `${fmt.orgCode ?? ''}${branch}${prefix}`;
+    let n = d.counters[series] ?? 0;
+    let code = '';
+    do { n++; code = `${series}${String(n).padStart(4, '0')}`; } while (d.assets.some((x) => x.code === code));
+    return { no: code, counters: { ...d.counters, [series]: n } };
+  }
+  return nextNo(prefix, d);
+}
 
 export class ActionError extends Error {}
 
@@ -98,10 +118,8 @@ export function saveAsset(input: Asset, isNew: boolean): Asset {
   setDb((d) => {
     let next = d;
     if (isNew) {
-      const cat = d.categories.find((c) => c.id === input.categoryId);
-      const series = cat?.codePrefix ?? 'AST';
-      const { no, counters } = nextNo(series, d);
-      saved = { ...input, id: uid('ast'), code: no, createdAt: now(), createdBy: me(), archived: false };
+      const { no, counters } = nextAssetCode(d, input);
+      saved = { ...input, id: uid('ast'), code: input.code?.trim() || no, createdAt: now(), createdBy: me(), archived: false };
       next = { ...next, counters, assets: [saved, ...next.assets] };
       next = withEvent(next, saved.id, 'created', `Asset added — ${saved.name}`);
       if (saved.purchaseCost > 0) {
@@ -391,15 +409,15 @@ export function saveCoverage(c: Coverage, createRenewal: boolean) {
     const isNew = !d.coverages.some((x) => x.id === c.id);
     const a = assetOf(d, c.assetId);
     let next: Db = { ...d, coverages: isNew ? [c, ...d.coverages] : d.coverages.map((x) => (x.id === c.id ? c : x)) };
-    const label = c.type === 'insurance' ? `${c.policyType ?? 'Insurance'} policy` : c.type === 'amc' ? 'AMC' : c.type === 'extended_warranty' ? 'Extended warranty' : 'Warranty';
+    const label = coverageLabel(c);
     next = withEvent(next, a.id, 'coverage', `${label} ${c.number} ${isNew ? 'added' : 'updated'} (till ${fmtDate(c.endDate)})`);
     const linked = next.obligations.find((o) => o.coverageId === c.id && o.status === 'open');
     if (linked) {
       next = { ...next, obligations: next.obligations.map((o) => (o.id === linked.id ? { ...o, dueDate: c.endDate, amount: c.cost ?? o.amount } : o)) };
     } else if (isNew && createRenewal) {
       next = withObligation(next, {
-        title: c.type === 'warranty' ? `Warranty expiry — ${a.name}` : `Renew ${label.toLowerCase()} — ${a.name}`,
-        type: c.type === 'insurance' ? 'insurance_premium' : c.type === 'amc' ? 'amc_renewal' : 'warranty_expiry',
+        title: c.type === 'warranty' ? `Warranty expiry — ${a.name}` : `Renew ${lowerLabel(label)} — ${a.name}`,
+        type: c.type === 'insurance' ? 'insurance_premium' : isServiceContract(c.type) ? 'amc_renewal' : 'warranty_expiry',
         assetId: a.id, branchId: a.branchId, dueDate: c.endDate, amount: c.type === 'warranty' ? undefined : c.cost,
         recurrence: 'none', reminders: c.type === 'insurance' ? ['rp_30d', 'rp_15d', 'rp_7d'] : ['rp_30d', 'rp_7d'],
         coverageId: c.id,

@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Archive, ArrowLeftRight, Edit3, Package, Plus, Printer, RotateCcw, Tag, Trash2, Upload, ToggleRight } from 'lucide-react';
 import { useDb } from '../../lib/store';
 import { scopedAssets, useCan, useCurrentUser } from '../../lib/session';
 import { archiveAsset, bulkUpdate, deleteAsset, linkedCounts, removeRow, upsert } from '../../lib/actions';
-import { coverageState, currentCoverages, nameOf, nextDueFor } from '../../lib/compute';
-import { booksNbv } from '../../lib/depreciation';
+import { ASSET_CLASS_LABEL, CRITICALITY_LABEL, coverageState, currentCoverages, custodyLabel, nameOf, nextDueFor } from '../../lib/compute';
+import { booksNbv, grossCost } from '../../lib/depreciation';
 import { fmtDate, inr, today, uid } from '../../lib/utils';
 import { DataTable, type Column } from '../../components/ui/DataTable';
 import { Badge, Empty, PageHeader, RouteTabs, RowMenu } from '../../components/ui/Misc';
@@ -20,7 +20,8 @@ import { opt } from '../../components/editors/options';
 import type { Asset, ItemMaster } from '../../lib/types';
 
 export function AssetsPage() {
-  const { tab } = useParams();
+  // Routes are fixed paths (/assets/categories …), not a :tab param — read the tab from the URL.
+  const tab = useLocation().pathname.split('/')[2] || undefined;
   const db = useDb();
   const user = useCurrentUser();
   const can = useCan();
@@ -67,9 +68,10 @@ function AllAssets() {
   const [archiveIds, setArchiveIds] = useState<string[] | null>(null);
   const rows = scopedAssets(db, user);
   const t = today();
+  const clinical = rows.some((a) => a.assetClass || a.criticality);
   const initialFilters = useMemo(() => {
     const f: Record<string, string> = {};
-    ['category', 'branch', 'status', 'coverage'].forEach((k) => { const v = params.get(k); if (v) f[k] = v; });
+    ['category', 'branch', 'department', 'status', 'coverage', 'class', 'criticality'].forEach((k) => { const v = params.get(k); if (v) f[k] = v; });
     return f;
   }, [params]);
 
@@ -78,7 +80,12 @@ function AllAssets() {
     { key: 'code', header: 'Asset ID', render: (a) => <span className="mono">{a.code}</span>, sort: (a) => a.code, exportValue: (a) => a.code, hidden: true },
     { key: 'cat', header: 'Category', render: (a) => <span className="small">{nameOf.subcategory(db, a.subcategoryId)}<span className="cell-sub" style={{ display: 'block' }}>{nameOf.category(db, a.categoryId)}</span></span>, sort: (a) => nameOf.category(db, a.categoryId), exportValue: (a) => `${nameOf.category(db, a.categoryId)} / ${nameOf.subcategory(db, a.subcategoryId)}` },
     { key: 'where', header: 'Branch · location', render: (a) => <span className="small">{nameOf.branch(db, a.branchId)}<span className="cell-sub" style={{ display: 'block' }}>{nameOf.location(db, a.locationId)}</span></span>, sort: (a) => nameOf.branch(db, a.branchId), exportValue: (a) => `${nameOf.branch(db, a.branchId)} / ${nameOf.location(db, a.locationId)}` },
-    { key: 'cust', header: 'Custodian', render: (a) => <span className="small">{a.custodianId ? nameOf.user(db, a.custodianId) : <span className="muted">In store</span>}</span>, sort: (a) => nameOf.user(db, a.custodianId), exportValue: (a) => nameOf.user(db, a.custodianId) },
+    { key: 'cust', header: 'Custodian', render: (a) => <span className="small">{custodyLabel(db, a)}</span>, sort: (a) => custodyLabel(db, a), exportValue: (a) => custodyLabel(db, a) },
+    { key: 'dept', header: 'Department', render: (a) => <span className="small">{nameOf.department(db, a.departmentId)}</span>, sort: (a) => nameOf.department(db, a.departmentId), exportValue: (a) => nameOf.department(db, a.departmentId), hidden: true },
+    ...(clinical ? [
+      { key: 'class', header: 'Asset class', render: (a: Asset) => a.assetClass ? <Badge tone={a.assetClass === 'life_support' ? 'danger' : 'neutral'}>{ASSET_CLASS_LABEL[a.assetClass]}</Badge> : <span className="muted">—</span>, sort: (a: Asset) => a.assetClass ?? '', exportValue: (a: Asset) => (a.assetClass ? ASSET_CLASS_LABEL[a.assetClass] : '') },
+      { key: 'crit', header: 'Criticality', render: (a: Asset) => a.criticality ? <Badge tone={a.criticality === 'non_critical' ? 'neutral' : 'warning'}>{CRITICALITY_LABEL[a.criticality]}</Badge> : <span className="muted">—</span>, sort: (a: Asset) => a.criticality ?? '', exportValue: (a: Asset) => (a.criticality ? CRITICALITY_LABEL[a.criticality] : ''), hidden: true },
+    ] as Column<Asset>[] : []),
     { key: 'status', header: 'Status', render: (a) => <AssetStatus statusId={a.statusId} />, sort: (a) => nameOf.status(db, a.statusId), exportValue: (a) => nameOf.status(db, a.statusId) },
     { key: 'cost', header: 'Cost', className: 'num', render: (a) => inr(a.purchaseCost), sort: (a) => a.purchaseCost, exportValue: (a) => a.purchaseCost },
     { key: 'nbv', header: 'Book value', className: 'num', render: (a) => inr(booksNbv(db, a, t)), sort: (a) => booksNbv(db, a, t), exportValue: (a) => booksNbv(db, a, t) },
@@ -101,12 +108,17 @@ function AllAssets() {
     <>
       <DataTable
         rows={rows} rowKey={(a) => a.id} columns={cols} onRowClick={(a) => navigate(`/assets/${a.id}`)}
-        search={(a) => [a.code, a.name, a.serialNo, a.invoiceNo, a.poNo, ...a.tags, ...Object.values(a.fields).map(String), nameOf.user(db, a.custodianId)].join(' ')}
+        search={(a) => [a.code, a.name, a.serialNo, a.invoiceNo, a.poNo, a.grnNo, ...a.tags, ...Object.values(a.fields).map(String), nameOf.user(db, a.custodianId)].join(' ')}
         searchPlaceholder="Name, asset ID, serial, registration, tag…"
         initialFilters={initialFilters} initialQuery={params.get('q') ?? undefined}
         filters={[
           { key: 'category', label: 'Category', options: opt.categories(db), test: (a, v) => a.categoryId === v },
           { key: 'branch', label: 'Branch', options: opt.branches(db), test: (a, v) => a.branchId === v },
+          { key: 'department', label: 'Department', options: [...db.departments].sort((x, y) => x.name.localeCompare(y.name)).map((dp) => ({ value: dp.id, label: db.branches.length > 1 ? `${dp.name} · ${nameOf.branch(db, dp.branchId)}` : dp.name })), test: (a, v) => a.departmentId === v },
+          ...(clinical ? [
+            { key: 'class', label: 'Asset class', options: Object.entries(ASSET_CLASS_LABEL).map(([value, label]) => ({ value, label })), test: (a: Asset, v: string) => a.assetClass === v },
+            { key: 'criticality', label: 'Criticality', options: Object.entries(CRITICALITY_LABEL).map(([value, label]) => ({ value, label })), test: (a: Asset, v: string) => a.criticality === v },
+          ] : []),
           { key: 'status', label: 'Status', options: opt.statuses(db), test: (a, v) => a.statusId === v },
           { key: 'coverage', label: 'Coverage', options: [{ value: 'expiring', label: 'Expiring in 30 days' }, { value: 'lapsed', label: 'Lapsed' }, { value: 'none', label: 'No insurance' }], test: (a, v) => {
             const cs = currentCoverages(db, a.id);
@@ -163,7 +175,7 @@ function CategoryGrid() {
           <Link key={c.id} to={`/assets?category=${c.id}`} className="cat-tile" style={{ textDecoration: 'none' }}>
             <span className="icon-tile lg"><CatIcon name={c.icon} size={24} /></span>
             <b style={{ fontSize: '1rem' }}>{c.name}</b>
-            <span className="small muted">{xs.length} assets · {inr(xs.reduce((s, a) => s + a.purchaseCost, 0), { compact: true })}</span>
+            <span className="small muted">{xs.length} assets · {inr(xs.reduce((s, a) => s + grossCost(db, a, today()), 0), { compact: true })}</span>
             <span className="xs muted">{db.subcategories.filter((s) => s.categoryId === c.id).map((s) => s.name).join(', ')}</span>
           </Link>
         );

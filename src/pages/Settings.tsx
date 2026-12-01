@@ -552,6 +552,21 @@ function FinancialYear() {
       <Field label="Backdated entry threshold (days)" hint="Ledger entries dated earlier than this are flagged in the Backdated report">
         <Input value={db.settings.backdateThresholdDays} inputMode="numeric" onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '')) || 0; setDb((d) => ({ ...d, settings: { ...d.settings, backdateThresholdDays: n } })); }} onBlur={() => toast({ type: 'success', title: 'Threshold saved' })} style={{ width: 120 }} />
       </Field>
+      <Field label="Books depreciation convention" hint="Changing it recalculates every book value. Already-posted depreciation runs are not changed — differences show in the Mismatch report.">
+        <Select value={db.settings.depConvention ?? 'monthly'} onChange={(e) => { const v = e.target.value as 'monthly' | 'daily'; setDb((d) => ({ ...d, settings: { ...d.settings, depConvention: v } })); toast({ type: 'success', title: 'Depreciation convention saved', message: v === 'daily' ? 'Pro-rata by days in use (Schedule II)' : 'A started month counts in full' }); }} style={{ maxWidth: 420 }}>
+          <option value="monthly">Monthly — a started month counts in full</option>
+          <option value="daily">Daily pro-rata — by days in use (Companies Act Schedule II)</option>
+        </Select>
+      </Field>
+      <Field label="Asset ID format" hint="Applies to new assets. Existing IDs and printed labels never change.">
+        <div className="row-wrap" style={{ gap: 8 }}>
+          <Select value={db.settings.assetCode?.pattern ?? 'category'} onChange={(e) => { const pattern = e.target.value as 'category' | 'org_branch_category'; setDb((d) => ({ ...d, settings: { ...d.settings, assetCode: { ...d.settings.assetCode, pattern } } })); toast({ type: 'success', title: 'Asset ID format saved' }); }} style={{ maxWidth: 420 }}>
+            <option value="category">Category + number — e.g. {db.categories[0]?.codePrefix ?? 'IT'}-0001</option>
+            <option value="org_branch_category">Organisation + branch + category + number — e.g. {db.settings.assetCode?.orgCode ?? 'XX'}{db.branches[0]?.code ?? 'BR'}{db.categories[0]?.codePrefix ?? 'CT'}0001</option>
+          </Select>
+          {db.settings.assetCode?.pattern === 'org_branch_category' && <Input aria-label="Organisation code" value={db.settings.assetCode.orgCode ?? ''} maxLength={4} placeholder="Org code" style={{ width: 110 }} onChange={(e) => { const orgCode = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); setDb((d) => ({ ...d, settings: { ...d.settings, assetCode: { pattern: 'org_branch_category', orgCode } } })); }} />}
+        </div>
+      </Field>
       <Link className="btn" to="/finance/periods" style={{ justifySelf: 'start' }}><CalendarDays size={15} /> Manage periods & lock</Link>
     </div>
   );

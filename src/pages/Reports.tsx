@@ -13,7 +13,7 @@ import { useToast } from '../components/ui/Toast';
 import { Guard } from '../components/common';
 import { opt } from '../components/editors/options';
 import { REPORTS, defaultRange } from '../data/reports';
-import type { Asset } from '../lib/types';
+import type { Asset, Db } from '../lib/types';
 
 export function ReportsPage() {
   const { tab = 'audit', sub } = useParams();
@@ -21,8 +21,8 @@ export function ReportsPage() {
     <Guard module="reports">
       {!(tab === 'view' && sub) && (
         <>
-          <PageHeader title="Reports" subtitle="22 audit-ready reports, pre-built summaries, full exports and CSV import." />
-          <RouteTabs tabs={[{ to: '/reports/audit', label: 'Audit reports (22)' }, { to: '/reports/prebuilt', label: 'Pre-built reports' }, { to: '/reports/exports', label: 'Audit-ready exports' }, { to: '/reports/import', label: 'Import' }]} />
+          <PageHeader title="Reports" subtitle={`${REPORTS.length} audit-ready reports, pre-built summaries, full exports and CSV import.`} />
+          <RouteTabs tabs={[{ to: '/reports/audit', label: `Audit reports (${REPORTS.length})` }, { to: '/reports/prebuilt', label: 'Pre-built reports' }, { to: '/reports/exports', label: 'Audit-ready exports' }, { to: '/reports/import', label: 'Import' }]} />
         </>
       )}
       {tab === 'audit' && <AuditList />}
@@ -63,7 +63,20 @@ function ReportView({ id }: { id: string }) {
   const [branch, setBranch] = useState('');
   const [category, setCategory] = useState('');
   const assets = scopedAssets(db, user, true).filter((a) => (!branch || a.branchId === branch) && (!category || a.categoryId === category));
-  const res = useMemo(() => (def ? def.build(db, { assets, from: range.from, to: range.to, branchId: branch, categoryId: category }) : null), [def, db, assets, range, branch, category]);
+  const [summary, setSummary] = useState(false);
+  const full = useMemo(() => (def ? def.build(db, { assets, from: range.from, to: range.to, branchId: branch, categoryId: category }) : null), [def, db, assets, range, branch, category]);
+  // FAR Summary: one line per group (no asset rows) with count and totals
+  const res = useMemo(() => {
+    if (!full || !summary || !def?.summaryBy) return full;
+    const key = def.summaryBy;
+    const groups = groupBy(full.rows, (r) => String(r[key]));
+    const sums = full.totals ?? [];
+    return {
+      columns: [full.columns.find((c) => c.key === key)!, { key: '__n', header: 'Assets', num: true }, ...full.columns.filter((c) => sums.includes(c.key))],
+      rows: Object.entries(groups).map(([g, rs]) => ({ [key]: g, __n: rs.length, ...Object.fromEntries(sums.map((k) => [k, sum(rs, (r) => Number(r[k]) || 0)])) })),
+      totals: ['__n', ...sums],
+    };
+  }, [full, summary, def]);
   if (!def || !res) return <div className="card"><Empty icon={<BarChart3 size={20} />} title="Report not found"><Link className="btn btn-sm" to="/reports">All reports</Link></Empty></div>;
   const fmt = (c: { money?: boolean; num?: boolean }, v: string | number) => (c.money ? inr(Number(v)) : c.num ? Number(v).toLocaleString('en-IN') : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? fmtDate(String(v)) : v);
   const brand = db.settings.brandingPublished.tokens;
@@ -77,6 +90,7 @@ function ReportView({ id }: { id: string }) {
         <Field label={def.usesDates ? 'To' : 'As at'}><Input type="date" value={range.to} max={today()} onChange={(e) => setRange({ ...range, to: e.target.value || today() })} /></Field>
         <Field label="Branch"><Select value={branch} onChange={(e) => setBranch(e.target.value)}><option value="">All in scope</option>{opt.branches(db).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Select></Field>
         <Field label="Category"><Select value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All</option>{opt.categories(db).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Select></Field>
+        {def.summaryBy && <Field label="View"><Select value={summary ? 'summary' : 'detail'} onChange={(e) => setSummary(e.target.value === 'summary')}><option value="detail">Detail (every asset)</option><option value="summary">Summary (one line per group)</option></Select></Field>}
         <span className="grow" />
         <Badge tone="brand">{res.rows.length} rows</Badge>
       </div>
@@ -114,7 +128,7 @@ function Prebuilt() {
           </div>
         </section>
       ))}
-      <section className="card card-pad stack-sm"><b>Need a full audit report?</b><p className="small muted">The 22 audit reports cover the fixed assets register, ledger, depreciation, custody and more.</p><button className="btn btn-sm" onClick={() => navigate('/reports/audit')}>Open audit reports</button></section>
+      <section className="card card-pad stack-sm"><b>Need a full audit report?</b><p className="small muted">The audit reports cover the fixed assets register, ledger, depreciation, custody and more.</p><button className="btn btn-sm" onClick={() => navigate('/reports/audit')}>Open audit reports</button></section>
     </div>
   );
 }
@@ -157,7 +171,28 @@ function Exports() {
   );
 }
 
-const TEMPLATE_COLS = ['name', 'subcategory', 'branch_code', 'location', 'serial_no', 'purchase_date', 'purchase_cost', 'vendor', 'invoice_no', 'po_no'];
+const TEMPLATE_COLS = ['asset_id', 'name', 'subcategory', 'branch_code', 'department', 'location', 'serial_no', 'make', 'model', 'purchase_date', 'put_to_use_date', 'purchase_cost', 'vendor', 'invoice_no', 'po_no', 'grn_no', 'asset_class', 'criticality', 'manufacture_date', 'status'];
+const norm = (x?: string) => (x ?? '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+/** Client spellings → our values (e.g. MYS sheet: "NON LIFESUPPORT", "CRITICAL EQUIPMENT", "WORKING", "Scrap"). */
+const CLASS_MAP: Record<string, Asset['assetClass']> = { lifesupport: 'life_support', nonlifesupport: 'non_life_support' };
+const CRIT_MAP: Record<string, Asset['criticality']> = { missioncritical: 'mission_critical', critical: 'critical', criticalequipment: 'critical', noncritical: 'non_critical' };
+const STATUS_ALIAS: Record<string, RegExp> = { active: /in use/i, working: /in use/i, inuse: /in use/i, inactive: /storage/i, instorage: /storage/i, scrap: /dispos|scrap/i, disposed: /dispos|scrap/i, inrepair: /repair/i, undercalibration: /calibration/i };
+const isDate = (x?: string) => !x || /^\d{4}-\d{2}-\d{2}$/.test(x);
+
+/** Template with two example rows built from this workspace's own branches, departments and types. */
+function templateCsv(db: Db): string {
+  const br = db.branches[0];
+  const dp = db.departments.find((x) => x.branchId === br?.id);
+  const subs = db.subcategories.slice(0, 2);
+  const hc = db.settings.company.industry === 'Healthcare';
+  const ex = subs.map((sb, i) => ({
+    asset_id: '', name: hc ? (i ? 'Syringe pump' : 'Multipara monitor') : sb.name, subcategory: sb.name, branch_code: br?.code ?? '', department: dp?.name ?? '', location: '',
+    serial_no: `SN-NEW-${i + 1}`, make: hc ? 'BPL' : 'Dell', model: hc ? (i ? 'Acura S1' : 'Clarity 8') : 'Latitude 5440', purchase_date: today(), put_to_use_date: today(),
+    purchase_cost: hc ? (i ? '48000' : '185000') : '92500', vendor: db.vendors[0]?.name ?? '', invoice_no: `INV/NEW/${i + 1}`, po_no: `PO/NEW/${i + 1}`, grn_no: hc ? `GRN/NEW/${i + 1}` : '',
+    asset_class: hc ? (i ? 'Non life support' : 'Life support') : '', criticality: hc ? (i ? 'Non critical' : 'Critical') : '', manufacture_date: '', status: 'In use',
+  }));
+  return toCsv(ex.map((r) => Object.fromEntries(TEMPLATE_COLS.map((c) => [c, (r as Record<string, string>)[c] ?? '']))));
+}
 
 function ImportTab() {
   const db = useDb();
@@ -180,14 +215,24 @@ function ImportTab() {
       if (!sub) errors.push(`unknown subcategory "${r.subcategory ?? ''}"`);
       if (!br) errors.push(`unknown branch "${r.branch_code ?? ''}"`);
       if (r.purchase_cost && Number.isNaN(Number(r.purchase_cost.replace(/,/g, '')))) errors.push('cost is not a number');
-      if (r.purchase_date && !/^\d{4}-\d{2}-\d{2}$/.test(r.purchase_date)) errors.push('date must be YYYY-MM-DD');
+      if (![r.purchase_date, r.put_to_use_date, r.manufacture_date].every(isDate)) errors.push('dates must be YYYY-MM-DD');
       if (r.serial_no && db.assets.some((a) => a.serialNo?.toLowerCase() === r.serial_no.toLowerCase())) errors.push('serial already exists');
+      if (r.asset_id && (db.assets.some((a) => a.code.toLowerCase() === r.asset_id.trim().toLowerCase()) || data.filter((x) => norm(x.asset_id) === norm(r.asset_id)).length > 1)) errors.push(`asset ID ${r.asset_id} already used`);
       const loc = db.locations.find((l) => l.branchId === br?.id && l.name.toLowerCase() === (r.location ?? '').toLowerCase());
+      const dept = db.departments.find((x) => x.branchId === br?.id && (norm(x.name) === norm(r.department) || norm(x.code) === norm(r.department)));
+      if (r.department && !dept) errors.push(`unknown department "${r.department}"`);
+      const cls = r.asset_class ? CLASS_MAP[norm(r.asset_class)] : undefined;
+      if (r.asset_class && !cls) errors.push(`asset class must be Life support / Non life support`);
+      const crit = r.criticality ? CRIT_MAP[norm(r.criticality)] : undefined;
+      if (r.criticality && !crit) errors.push(`criticality must be Mission critical / Critical / Non critical`);
+      const st = r.status ? db.statuses.find((x) => norm(x.name) === norm(r.status) || STATUS_ALIAS[norm(r.status)]?.test(x.name)) : db.statuses.find((x) => x.id === 'st_inuse');
+      if (r.status && !st) errors.push(`unknown status "${r.status}"`);
       const asset: Asset | undefined = sub && br ? {
-        id: '', code: '', name: r.name, categoryId: sub.categoryId, subcategoryId: sub.id, statusId: 'st_inuse', branchId: br.id, locationId: loc?.id, serialNo: r.serial_no || undefined,
-        purchaseDate: r.purchase_date || undefined, putToUseDate: r.purchase_date || undefined, purchaseCost: Number((r.purchase_cost ?? '0').replace(/,/g, '')) || 0,
-        vendorId: db.vendors.find((v) => v.name.toLowerCase().includes((r.vendor ?? '~').toLowerCase()))?.id, invoiceNo: r.invoice_no || undefined, poNo: r.po_no || undefined,
-        salvagePercent: 5, fields: {}, tags: ['imported'], archived: false, createdBy: '', createdAt: '',
+        id: '', code: r.asset_id?.trim() ?? '', name: r.name, categoryId: sub.categoryId, subcategoryId: sub.id, statusId: st?.id ?? 'st_inuse', branchId: br.id, locationId: loc?.id, departmentId: dept?.id, costCentreId: dept?.costCentreId, serialNo: r.serial_no || undefined,
+        purchaseDate: r.purchase_date || undefined, putToUseDate: r.put_to_use_date || r.purchase_date || undefined, purchaseCost: Number((r.purchase_cost ?? '0').replace(/,/g, '')) || 0,
+        vendorId: r.vendor ? db.vendors.find((v) => v.name.toLowerCase().includes(r.vendor.toLowerCase()))?.id : undefined, invoiceNo: r.invoice_no || undefined, poNo: r.po_no || undefined, grnNo: r.grn_no || undefined,
+        assetClass: cls, criticality: crit, manufactureDate: r.manufacture_date || undefined,
+        salvagePercent: 5, fields: Object.fromEntries([['make', r.make], ['model', r.model]].filter(([, x]) => x)) as Asset['fields'], tags: ['imported'], archived: false, createdBy: '', createdAt: '',
       } : undefined;
       return { raw: r, asset, errors };
     }));
@@ -203,7 +248,7 @@ function ImportTab() {
             <li>Use subcategory names and branch codes exactly as in Mynages.</li>
             <li>Upload — we validate every row before anything is saved.</li>
           </ol>
-          <button className="btn" style={{ justifySelf: 'start' }} onClick={() => download('mynages-asset-import-template.csv', `${TEMPLATE_COLS.join(',')}\nDell Latitude 5440,Laptop,PUN-HQ,Ground floor · IT store,DL5440-NEW0001,${today()},92500,Dell,INV/NEW/1,PO/NEW/1\nDaikin 2T Split AC — Training room,Air conditioner,PUN-HQ,,DKN-NEW-77,${today()},78000,Blue Star,INV/NEW/2,`)}><Download size={15} /> Download template</button>
+          <button className="btn" style={{ justifySelf: 'start' }} onClick={() => download('mynages-asset-import-template.csv', templateCsv(db))}><Download size={15} /> Download template</button>
           <FileDrop value={file} onChange={parse} accept=".csv" maxMb={2} hint="CSV · up to 2 MB" />
         </div>
         <div className="card card-pad stack-sm">

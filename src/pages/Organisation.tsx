@@ -62,7 +62,7 @@ function Branches() {
       fields={[
         { key: 'name', label: 'Name', type: 'text', required: true },
         { key: 'code', label: 'Code', type: 'text', required: true, validate: (v, f) => (db.branches.some((b) => b.code.toLowerCase() === String(v).toLowerCase() && b.id !== f.id) ? 'Code must be unique' : undefined) },
-        { key: 'type', label: 'Type', type: 'select', required: true, options: ['head_office', 'office', 'plant', 'warehouse', 'store', 'lab'].map((t) => ({ value: t, label: label(t) })) },
+        { key: 'type', label: 'Type', type: 'select', required: true, options: ['head_office', 'hospital', 'office', 'plant', 'warehouse', 'store', 'lab'].map((t) => ({ value: t, label: label(t) })) },
         { key: 'managerId', label: 'Branch manager', type: 'select', options: opt.users(db), hint: 'Approves transfers when the workflow says “branch manager”' },
         { key: 'address', label: 'Address', type: 'text', full: true },
         { key: 'city', label: 'City', type: 'text', required: true },

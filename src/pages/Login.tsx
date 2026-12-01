@@ -5,7 +5,7 @@ import { Modal } from '../components/ui/Modal';
 import { Avatar } from '../components/ui/Misc';
 import { useToast } from '../components/ui/Toast';
 import { MynagesMark, TenantLogo } from '../components/layout/TenantLogo';
-import { getDb, setDb, useDb } from '../lib/store';
+import { TENANTS, currentTenant, getDb, setDb, switchTenant, useDb } from '../lib/store';
 import { signIn } from '../lib/session';
 import { applyBrand } from '../lib/branding';
 import { DEMO_OTP, sleep } from '../lib/utils';
@@ -101,6 +101,16 @@ export function LoginPage() {
               <button type="button" className="link-btn small" onClick={() => toast({ type: 'info', title: 'OTP re-sent', message: `Demo OTP: ${DEMO_OTP}` })}>Resend OTP</button>
             </form>
           )}
+
+          <div className="card card-pad stack-sm">
+            <div className="row between"><b className="small">Demo company</b><span className="xs muted">each is a separate tenant</span></div>
+            <div className="segmented" role="group" aria-label="Demo company" style={{ flexWrap: 'wrap' }}>
+              {TENANTS.map((t) => (
+                <button key={t.id} type="button" className={currentTenant() === t.id ? 'on' : ''} aria-pressed={currentTenant() === t.id}
+                  onClick={() => { if (currentTenant() !== t.id) { switchTenant(t.id); setIdent(''); setStep('id'); setErr(undefined); } }}>{t.name}</button>
+              ))}
+            </div>
+          </div>
 
           <div className="card card-pad stack-sm">
             <div className="row between"><b className="small">Demo accounts</b><span className="xs muted">click to fill</span></div>

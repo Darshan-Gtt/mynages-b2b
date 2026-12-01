@@ -173,9 +173,9 @@ export const OBLIGATION_TYPES: { id: string; label: string; presets: string[] }[
 
 export const INDUSTRY_TEMPLATES: Record<string, string[]> = {
   Manufacturing: ['documents', 'renewals', 'tasks', 'contacts', 'custody', 'requests', 'maintenance', 'warranties', 'insurance', 'labels', 'compliance', 'finance', 'vendors', 'reports'],
-  Healthcare: ['documents', 'renewals', 'tasks', 'contacts', 'custody', 'requests', 'maintenance', 'warranties', 'insurance', 'labels', 'compliance', 'finance', 'reports'],
+  Healthcare: ['documents', 'renewals', 'tasks', 'contacts', 'custody', 'requests', 'maintenance', 'warranties', 'insurance', 'labels', 'compliance', 'finance', 'vendors', 'reports'],
   'IT & Services': ['documents', 'renewals', 'tasks', 'contacts', 'custody', 'requests', 'warranties', 'insurance', 'labels', 'finance', 'reports'],
   Default: ['documents', 'renewals', 'tasks', 'contacts', 'custody', 'requests', 'maintenance', 'warranties', 'insurance', 'labels', 'finance', 'reports'],
 };
 
-export const ICONS = ['laptop', 'factory', 'gauge', 'car', 'sofa', 'printer', 'zap', 'server', 'truck', 'wrench', 'building', 'package', 'monitor', 'hard-drive', 'fan', 'flask', 'stethoscope', 'book'];
+export const ICONS = ['laptop', 'factory', 'gauge', 'car', 'sofa', 'printer', 'zap', 'server', 'truck', 'wrench', 'building', 'package', 'monitor', 'hard-drive', 'fan', 'flask', 'stethoscope', 'book', 'bed'];

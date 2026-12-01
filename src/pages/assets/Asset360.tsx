@@ -13,6 +13,7 @@ import {
 } from '../../lib/actions';
 import {
   assetAlerts, coverageState, currentCoverages, latestCalibration, lifecycleCost, nameOf, nextDueFor, nextReminderDate, obligationState, taskOverdue, userWithRole,
+  ASSET_CLASS_LABEL, CRITICALITY_LABEL, custodyLabel,
 } from '../../lib/compute';
 import { booksNbv, booksSchedule, itSchedule } from '../../lib/depreciation';
 import { addDays, cx, daysUntil, fileSize, fmtDate, fmtDateTime, inr, label as lbl, timeAgo, today, uid } from '../../lib/utils';
@@ -206,7 +207,10 @@ function Asset360({ a }: { a: Asset }) {
           ['Asset ID', <span className="mono">{a.code}</span>], ['Category', `${cat?.name} › ${sub?.name}`], ['Serial number', a.serialNo],
           ['Item master', db.items.find((i) => i.id === a.itemId)?.itemCode], ['Branch', nameOf.branch(db, a.branchId)], ['Location', nameOf.location(db, a.locationId)],
           ['Department', nameOf.department(db, a.departmentId)], ['Cost centre', nameOf.costCentre(db, a.costCentreId)],
-          ['Vendor', nameOf.vendor(db, a.vendorId)], ['Invoice / PO', [a.invoiceNo, a.poNo].filter(Boolean).join(' · ')], ['Purchased', fmtDate(a.purchaseDate)], ['Put to use', fmtDate(a.putToUseDate)],
+          ['Vendor', nameOf.vendor(db, a.vendorId)], ['Invoice / PO', [a.invoiceNo, a.poNo].filter(Boolean).join(' · ')], ['GRN', a.grnNo], ['Purchased', fmtDate(a.purchaseDate)], ['Put to use', fmtDate(a.putToUseDate)],
+          ...((a.assetClass || a.criticality || a.manufactureDate) ? [
+            ['Asset class', a.assetClass && ASSET_CLASS_LABEL[a.assetClass]], ['Criticality', a.criticality && CRITICALITY_LABEL[a.criticality]], ['Manufactured', a.manufactureDate && fmtDate(a.manufactureDate)],
+          ] as [string, string | undefined][] : []),
         ]} />
         {sub && sub.fields.length > 0 && (
           <div className="stack-sm">
@@ -490,7 +494,7 @@ function Asset360({ a }: { a: Asset }) {
       <div className="grid-2" style={{ marginBottom: 12 }}>
         <div className="mini-card">
           <span className="xs muted">Current custodian</span>
-          <b className="small">{a.custodianId ? userWithRole(db, a.custodianId) : 'In store (unassigned)'}</b>
+          <b className="small">{a.custodianId ? userWithRole(db, a.custodianId) : custodyLabel(db, a)}</b>
           {acks[0] && a.custodianId && <Badge tone={acks[0].status === 'accepted' ? 'success' : acks[0].status === 'rejected' ? 'danger' : 'warning'}>{acks[0].status === 'pending' ? 'Acknowledgement pending' : `Acknowledged ${fmtDate(acks[0].respondedAt)}`}</Badge>}
         </div>
         <div className="mini-card">
@@ -610,7 +614,7 @@ function Asset360({ a }: { a: Asset }) {
             <span className="small muted">{cat?.name} › {sub?.name} · <span className="mono">{a.code}</span>{a.serialNo ? <> · S/N <span className="mono">{a.serialNo}</span></> : null}</span>
             {!compactHead && (
               <span className="xs muted" style={{ display: 'block', marginTop: 2 }}>
-                <MapPin size={11} style={{ display: 'inline', verticalAlign: -1 }} /> {nameOf.branch(db, a.branchId)} · {nameOf.location(db, a.locationId)} · <UserCheck size={11} style={{ display: 'inline', verticalAlign: -1 }} /> {a.custodianId ? nameOf.user(db, a.custodianId) : 'In store'} · {nameOf.department(db, a.departmentId)}
+                <MapPin size={11} style={{ display: 'inline', verticalAlign: -1 }} /> {nameOf.branch(db, a.branchId)} · {nameOf.location(db, a.locationId)} · <UserCheck size={11} style={{ display: 'inline', verticalAlign: -1 }} /> {custodyLabel(db, a)}{a.custodianId ? ` · ${nameOf.department(db, a.departmentId)}` : ''}
               </span>
             )}
           </div>

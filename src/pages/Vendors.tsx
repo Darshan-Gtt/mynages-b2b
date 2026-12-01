@@ -10,7 +10,7 @@ import { Badge, PageHeader, RouteTabs } from '../components/ui/Misc';
 import { AssetLink, Guard } from '../components/common';
 import type { Vendor } from '../lib/types';
 
-const TYPES = ['supplier', 'service_provider', 'amc_provider', 'calibration_agency', 'insurer', 'dealer', 'other'];
+const TYPES = ['supplier', 'service_provider', 'amc_provider', 'cmc_provider', 'maintenance_vendor', 'calibration_agency', 'insurer', 'dealer', 'other'];
 
 export function VendorsPage() {
   const { tab = 'vendors' } = useParams();

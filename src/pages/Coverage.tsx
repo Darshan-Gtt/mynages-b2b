@@ -4,7 +4,7 @@ import { Edit3, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useDb } from '../lib/store';
 import { scopedAssetIds, useCan, useCurrentUser } from '../lib/session';
 import { deleteCoverage } from '../lib/actions';
-import { coverageState, isWarrantyType, nameOf } from '../lib/compute';
+import { coverageLabel, coverageState, isServiceContract, isWarrantyType, nameOf } from '../lib/compute';
 import { daysUntil, inr, label, sum } from '../lib/utils';
 import { DataTable } from '../components/ui/DataTable';
 import { Badge, Empty, PageHeader, RowMenu, Stat, Tabs } from '../components/ui/Misc';
@@ -28,12 +28,12 @@ export function CoveragePage({ kind }: { kind: 'insurance' | 'warranties' }) {
   const ids = scopedAssetIds(db, user);
   const base = db.coverages.filter((c) => ids.has(c.assetId) && (kind === 'insurance' ? c.type === 'insurance' : isWarrantyType(c.type)));
   const current = base.filter((c) => !c.supersededById);
-  const rows = view === 'history' ? base.filter((c) => c.supersededById) : view === 'warranty' ? current.filter((c) => c.type !== 'amc') : view === 'amc' ? current.filter((c) => c.type === 'amc') : current;
+  const rows = view === 'history' ? base.filter((c) => c.supersededById) : view === 'warranty' ? current.filter((c) => !isServiceContract(c.type)) : view === 'amc' ? current.filter((c) => isServiceContract(c.type)) : current;
   const st = params.get('state');
   const ins = kind === 'insurance';
   return (
     <Guard module={kind}>
-      <PageHeader title={ins ? 'Insurance' : 'Warranties & AMC'} subtitle={ins ? 'All policies, each linked to the asset it covers. Renew in one click — the old policy moves to history.' : 'Manufacturer and extended warranties, and AMC contracts with visit counts.'}
+      <PageHeader title={ins ? 'Insurance' : 'Warranties, AMC & CMC'} subtitle={ins ? 'All policies, each linked to the asset it covers. Renew in one click — the old policy moves to history.' : 'Manufacturer and extended warranties, AMC and CMC contracts with visit counts.'}
         actions={can(kind, 'create') && <button className="btn btn-primary" onClick={() => open({ kind: 'coverage', type: ins ? 'insurance' : 'warranty' })}><Plus size={15} /> {ins ? 'Add policy' : 'Add warranty / AMC'}</button>} />
       <div className="stats">
         <Stat label={ins ? 'Active policies' : 'Active contracts'} value={current.filter((c) => coverageState(c) === 'active').length} icon={<ShieldCheck size={19} />} />
@@ -42,7 +42,7 @@ export function CoveragePage({ kind }: { kind: 'insurance' | 'warranties' }) {
         <Stat label={ins ? 'Annual premium' : 'Annual contract value'} value={inr(sum(current.filter((c) => coverageState(c) !== 'lapsed'), (c) => c.cost ?? 0), { compact: true })} sub={ins ? `Sum insured ${inr(sum(current, (c) => c.sumInsured ?? 0), { compact: true })}` : undefined} icon={<ShieldCheck size={19} />} tone="info" />
       </div>
       <div style={{ marginBottom: 12 }}>
-        <Tabs value={view} onChange={(v) => setParams({ view: v })} tabs={ins ? [{ id: 'current', label: 'Policies', count: current.length }, { id: 'history', label: 'History', count: base.length - current.length }] : [{ id: 'current', label: 'All', count: current.length }, { id: 'warranty', label: 'Warranties', count: current.filter((c) => c.type !== 'amc').length }, { id: 'amc', label: 'AMC contracts', count: current.filter((c) => c.type === 'amc').length }, { id: 'history', label: 'History', count: base.length - current.length }]} />
+        <Tabs value={view} onChange={(v) => setParams({ view: v })} tabs={ins ? [{ id: 'current', label: 'Policies', count: current.length }, { id: 'history', label: 'History', count: base.length - current.length }] : [{ id: 'current', label: 'All', count: current.length }, { id: 'warranty', label: 'Warranties', count: current.filter((c) => !isServiceContract(c.type)).length }, { id: 'amc', label: 'AMC / CMC contracts', count: current.filter((c) => isServiceContract(c.type)).length }, { id: 'history', label: 'History', count: base.length - current.length }]} />
       </div>
       <DataTable rows={rows} rowKey={(c) => c.id} exportName={kind} initialSort={{ key: 'end', dir: 'asc' }}
         initialFilters={st === 'attention' ? { s: 'attention' } : st ? { s: st } : undefined}

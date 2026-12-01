@@ -6,7 +6,7 @@ import {
 import { useDb } from '../lib/store';
 import { can, scopeLabel, scopedAssetIds, scopedAssets, useCurrentUser } from '../lib/session';
 import { coverageState, currentCoverages, grossBlockTrend, latestCalibration, nameOf, obligationState, taskOverdue } from '../lib/compute';
-import { booksNbv } from '../lib/depreciation';
+import { booksNbv, grossCost } from '../lib/depreciation';
 import { canAct } from '../lib/actions';
 import { daysUntil, fmtDate, inr, num, timeAgo, today } from '../lib/utils';
 import { Donut, HBars, TrendChart } from '../components/ui/Charts';
@@ -34,7 +34,7 @@ function CompanyDashboard() {
   const t = today();
 
   const m = useMemo(() => {
-    const gross = live.reduce((s, a) => s + a.purchaseCost, 0);
+    const gross = live.reduce((s, a) => s + grossCost(db, a, t), 0);
     const nbv = live.reduce((s, a) => s + booksNbv(db, a, t), 0);
     const inbox = db.requests.filter((r) => canAct(db, user, r)).length;
     const pendingAll = db.requests.filter((r) => r.status === 'pending' && (!r.assetId || ids.has(r.assetId))).length;
@@ -52,12 +52,12 @@ function CompanyDashboard() {
     return { gross, nbv, inbox, pendingAll, maint, maintOver, obs, ren30, renOver, tasks, tasksOver, calDue, calOver, covExp };
   }, [db, user, live, ids, t]);
 
-  const byCat = db.categories.map((c) => ({ key: c.id, label: c.name, value: live.filter((a) => a.categoryId === c.id).reduce((s, a) => s + (mode === 'value' ? a.purchaseCost : 1), 0) })).filter((x) => x.value > 0);
+  const byCat = db.categories.map((c) => ({ key: c.id, label: c.name, value: live.filter((a) => a.categoryId === c.id).reduce((s, a) => s + (mode === 'value' ? grossCost(db, a, t) : 1), 0) })).filter((x) => x.value > 0);
   const byBranch = db.branches.map((b) => {
     const xs = live.filter((a) => a.branchId === b.id);
-    return { key: b.id, label: b.name, sub: `${xs.length} assets`, value: xs.reduce((s, a) => s + (mode === 'value' ? a.purchaseCost : 1), 0) };
+    return { key: b.id, label: b.name, sub: `${xs.length} assets`, value: xs.reduce((s, a) => s + (mode === 'value' ? grossCost(db, a, t) : 1), 0) };
   }).filter((x) => x.sub !== '0 assets');
-  const byLocation = db.locations.filter((l) => live.some((a) => a.locationId === l.id)).map((l) => ({ key: l.id, label: l.name, value: live.filter((a) => a.locationId === l.id).reduce((s, a) => s + (mode === 'value' ? a.purchaseCost : 1), 0) })).sort((a, b) => b.value - a.value).slice(0, 8);
+  const byLocation = db.locations.filter((l) => live.some((a) => a.locationId === l.id)).map((l) => ({ key: l.id, label: l.name, value: live.filter((a) => a.locationId === l.id).reduce((s, a) => s + (mode === 'value' ? grossCost(db, a, t) : 1), 0) })).sort((a, b) => b.value - a.value).slice(0, 8);
   const trend = grossBlockTrend(db, live, Number(months));
   const fmt = (n: number) => (mode === 'value' ? inr(n, { compact: true }) : num(n));
   const hq = user.scopeType === 'all';
@@ -91,8 +91,8 @@ function CompanyDashboard() {
         actions={<Segmented label="Measure" value={mode} onChange={setMode} options={[{ value: 'value', label: 'By value' }, { value: 'count', label: 'By count' }]} />}
       />
       <div className="stats">
-        <Stat label="Total assets" value={num(live.length)} sub={`${assets.length - live.length} disposed / sold`} icon={<Package size={19} />} onClick={() => navigate('/assets')} />
-        <Stat label="Asset value (gross)" value={inr(m.gross, { compact: true })} sub={`Net book value ${inr(m.nbv, { compact: true })}`} icon={<IndianRupee size={19} />} onClick={() => navigate('/finance/schedule')} />
+        <Stat label="Total assets" value={num(live.length)} sub={assets.length - live.length ? `${assets.length - live.length} disposed / sold not counted (${assets.length} in register)` : 'All in use, storage or repair'} icon={<Package size={19} />} onClick={() => navigate('/assets')} />
+        <Stat label="Asset value (gross)" value={inr(m.gross, { compact: true })} sub={`Cost incl. capitalised additions · NBV ${inr(m.nbv, { compact: true })}`} icon={<IndianRupee size={19} />} onClick={() => navigate('/finance/schedule')} />
         <Stat label="Pending approvals" value={m.inbox} sub={`${m.pendingAll} open in scope`} icon={<ClipboardCheck size={19} />} tone={m.inbox ? 'warn' : undefined} onClick={() => navigate('/requests/inbox')} />
         <Stat label="Maintenance due (7 days)" value={m.maint.length} sub={m.maintOver ? `${m.maintOver} overdue` : 'None overdue'} icon={<Wrench size={19} />} tone={m.maintOver ? 'danger' : undefined} onClick={() => navigate('/maintenance/schedules?due=7')} />
         <Stat label="Renewals due (30 days)" value={m.ren30.length} sub={m.renOver ? `${m.renOver} overdue` : 'None overdue'} icon={<CalendarClock size={19} />} tone={m.renOver ? 'danger' : 'warn'} onClick={() => navigate('/renewals?view=due30')} />

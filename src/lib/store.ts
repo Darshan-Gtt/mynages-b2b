@@ -1,9 +1,30 @@
 import { useSyncExternalStore } from 'react';
 import { createSampleDb, createEmptyDb, DB_VERSION } from '../data/seed';
+import { createHospitalDb, HOSPITAL_DEFAULT_USER } from '../data/seedHospital';
 import type { Db } from './types';
 
-/** Browser-side demo database for the company workspace, persisted to localStorage. */
-const KEY = 'mynages.b2b.db';
+/**
+ * Demo tenants. Each company workspace is a separate database (as in production, one tenant per company), kept in
+ * its own localStorage key so switching workspaces never loses the other one's changes.
+ */
+export const TENANTS = [
+  { id: 'acme', name: 'Acme Engineering', industry: 'Manufacturing', sub: 'Plants, offices, R&D · 48 assets', create: createSampleDb, defaultUser: 'u_suresh' },
+  { id: 'secure', name: 'Secure Hospital Asset Management', industry: 'Healthcare', sub: 'SeCURE Hospitals — Mysuru, Shivamogga, Hassan · 161 assets', create: createHospitalDb, defaultUser: HOSPITAL_DEFAULT_USER },
+] as const;
+export type TenantId = (typeof TENANTS)[number]['id'];
+const TENANT_KEY = 'mynages.b2b.tenant';
+const keyOf = (t: TenantId) => (t === 'acme' ? 'mynages.b2b.db' : `mynages.b2b.db.${t}`);
+export const tenantOf = (t: TenantId) => TENANTS.find((x) => x.id === t)!;
+
+function readTenant(): TenantId {
+  try {
+    const t = localStorage.getItem(TENANT_KEY);
+    if (TENANTS.some((x) => x.id === t)) return t as TenantId;
+  } catch { /* default */ }
+  return 'acme';
+}
+let tenant: TenantId = readTenant();
+let KEY = keyOf(tenant);
 const listeners = new Set<() => void>();
 let db: Db = load();
 
@@ -17,7 +38,21 @@ function load(): Db {
   } catch {
     /* fall back to seed */
   }
-  return createSampleDb();
+  return tenantOf(tenant).create();
+}
+
+export const currentTenant = () => tenant;
+
+/** Switch the demo to another company workspace; returns the user to sign in as. */
+export function switchTenant(t: TenantId): string {
+  persist();
+  tenant = t;
+  KEY = keyOf(t);
+  try { localStorage.setItem(TENANT_KEY, t); } catch { /* ignore */ }
+  db = load();
+  persist();
+  emit();
+  return tenantOf(t).defaultUser;
 }
 
 let saveError = false;
@@ -49,8 +84,9 @@ export function setDb(mutator: (d: Db) => Db) {
   emit();
 }
 
+/** Reset the current workspace to its original sample data. */
 export function resetToSample() {
-  db = createSampleDb();
+  db = tenantOf(tenant).create();
   persist();
   emit();
 }
@@ -69,6 +105,11 @@ const subscribe = (l: () => void) => {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === KEY) {
+      db = load();
+      emit();
+    } else if (e.key === TENANT_KEY) {
+      tenant = readTenant();
+      KEY = keyOf(tenant);
       db = load();
       emit();
     }

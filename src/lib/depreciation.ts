@@ -1,4 +1,4 @@
-import type { Asset, Db, Subcategory } from './types';
+import type { Asset, Db, DepConvention, Subcategory } from './types';
 import { addDays, fyOf, fyStart } from './utils';
 
 /** Months between two yyyy-mm-dd dates, counting part months as used (monthly pro-rata). */
@@ -7,6 +7,21 @@ function monthsBetween(from: string, to: string): number {
   const b = new Date(to + 'T00:00:00');
   if (b < a) return 0;
   return (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth()) + (b.getDate() >= a.getDate() ? 1 : 0);
+}
+
+/** Days in use from put-to-use date to asOf, both days included. */
+function daysBetween(from: string, to: string): number {
+  const ms = new Date(to + 'T00:00:00').getTime() - new Date(from + 'T00:00:00').getTime();
+  return ms < 0 ? 0 : Math.round(ms / 86_400_000) + 1;
+}
+
+/**
+ * Years of use for Books depreciation.
+ * - monthly: a started month counts as a full month (simple, used by many SMEs)
+ * - daily: pro-rata by days in use (Companies Act Schedule II)
+ */
+export function yearsInUse(convention: DepConvention | undefined, from: string, to: string): number {
+  return convention === 'daily' ? daysBetween(from, to) / 365 : monthsBetween(from, to) / 12;
 }
 
 export function grossCost(db: Db, a: Asset, asOf: string): number {
@@ -27,19 +42,19 @@ export function booksNbv(db: Db, a: Asset, asOf: string): number {
   db.additions
     .filter((x) => x.assetId === a.id && x.status === 'capitalised' && x.putToUseDate <= asOf)
     .forEach((x) => parts.push({ cost: x.amount, from: x.putToUseDate }));
-  for (const p of parts) nbv += nbvOfPart(sub, p.cost, p.from, asOf, a.salvagePercent);
+  for (const p of parts) nbv += nbvOfPart(sub, p.cost, p.from, asOf, a.salvagePercent, db.settings.depConvention);
   return Math.round(nbv);
 }
 
-function nbvOfPart(sub: Subcategory, cost: number, from: string, asOf: string, salvagePct: number): number {
+function nbvOfPart(sub: Subcategory, cost: number, from: string, asOf: string, salvagePct: number, convention?: DepConvention): number {
   const residual = cost * (salvagePct / 100);
-  const m = monthsBetween(from, asOf);
+  const years = yearsInUse(convention, from, asOf);
   if (sub.booksMethod === 'slm') {
-    const life = Math.max(1, sub.usefulLifeYears * 12);
-    const charge = ((cost - residual) / life) * Math.min(m, life);
+    const life = Math.max(1, sub.usefulLifeYears);
+    const charge = ((cost - residual) / life) * Math.min(years, life);
     return Math.max(residual, cost - charge);
   }
-  const v = cost * Math.pow(1 - sub.booksRate / 100, m / 12);
+  const v = cost * Math.pow(1 - sub.booksRate / 100, years);
   return Math.max(residual, v);
 }
 

@@ -6,6 +6,7 @@ import { EntityForm, type FieldSpec } from '../ui/EntityForm';
 import { useToast } from '../ui/Toast';
 import { CatIcon } from '../Icons';
 import { getDb, useDb } from '../../lib/store';
+import { ASSET_CLASS_LABEL, CRITICALITY_LABEL } from '../../lib/compute';
 import { useCurrentUser } from '../../lib/session';
 import { ActionError, findDuplicate, saveAsset } from '../../lib/actions';
 import { today } from '../../lib/utils';
@@ -49,14 +50,17 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
       name: a.name ?? '', itemId: a.itemId, serialNo: a.serialNo ?? '', statusId: a.statusId ?? 'st_inuse', tags: (a.tags ?? []).join(', '),
       branchId: a.branchId ?? userBranch ?? db.branches[0]?.id, locationId: a.locationId, departmentId: a.departmentId, costCentreId: a.costCentreId,
       custodianId: a.custodianId, parentId: a.parentId, purchaseDate: a.purchaseDate ?? today(), putToUseDate: a.putToUseDate, purchaseCost: a.purchaseCost ?? '',
-      vendorId: a.vendorId, invoiceNo: a.invoiceNo ?? '', poNo: a.poNo ?? '', salvagePercent: a.salvagePercent ?? 5, notes: a.notes ?? '',
+      vendorId: a.vendorId, invoiceNo: a.invoiceNo ?? '', poNo: a.poNo ?? '', grnNo: a.grnNo ?? '', salvagePercent: a.salvagePercent ?? 5, notes: a.notes ?? '',
+      code: '', assetClass: a.assetClass, criticality: a.criticality, manufactureDate: a.manufactureDate ?? '',
     };
     Object.entries(a.fields ?? {}).forEach(([k, val]) => (v[`f__${k}`] = val));
     return v;
   }, [asset, preset, subId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const clinical = db.settings.company.industry === 'Healthcare';
   const fields: FieldSpec<V>[] = sub ? [
     { key: 'name', label: 'Asset name', type: 'text', required: true, full: true, section: 'Identity', placeholder: `e.g. ${sub.name} — ${db.branches[0]?.name ?? 'Head office'}` },
+    ...(isNew ? [{ key: 'code', label: 'Asset ID (optional)', type: 'text', hint: 'Leave blank to generate the next ID. Fill it only to keep an existing label number.', validate: (val: unknown) => (String(val ?? '').trim() && getDb().assets.some((x) => x.code.toLowerCase() === String(val).trim().toLowerCase()) ? 'This asset ID is already used' : undefined) } as FieldSpec<V>] : []),
     {
       key: 'itemId', label: 'Item master (SKU)', type: 'select', options: db.items.filter((i) => i.isActive && i.subcategoryId === sub.id).map((i) => ({ value: i.id, label: `${i.itemCode} · ${i.name}` })),
       hint: 'Optional — fills name, make and model', emptyLabel: 'None',
@@ -69,11 +73,16 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
     { key: 'serialNo', label: 'Serial number', type: 'text', hint: 'Used for the duplicate check and scanning' },
     { key: 'statusId', label: 'Status', type: 'select', required: true, options: opt.statuses(db).filter((s) => isNew ? !/lost|dispos|sold/i.test(s.label) : true), disabled: !isNew, hint: isNew ? undefined : 'Use “Change status” on the asset page (keeps history and approvals)' },
     { key: 'tags', label: 'Tags', type: 'text', placeholder: 'critical, line-1', hint: 'Comma separated' },
+    ...(clinical ? [
+      { key: 'assetClass', label: 'Asset class', type: 'select', section: 'Clinical', options: Object.entries(ASSET_CLASS_LABEL).map(([value, label]) => ({ value, label })), hint: 'Life-support devices are flagged on lists and reports' },
+      { key: 'criticality', label: 'Criticality', type: 'select', options: Object.entries(CRITICALITY_LABEL).map(([value, label]) => ({ value, label })) },
+      { key: 'manufactureDate', label: 'Date of manufacture', type: 'date', validate: (val: unknown, v: V) => (val && v.purchaseDate && String(val) > String(v.purchaseDate) ? 'Cannot be after the purchase date' : undefined) },
+    ] as FieldSpec<V>[] : []),
     { key: 'branchId', label: 'Branch', type: 'select', required: true, section: 'Location & ownership', options: opt.branches(db), effect: () => ({ locationId: undefined, departmentId: undefined }) },
     { key: 'locationId', label: 'Location', type: 'select', options: (v) => opt.locations(db, v.branchId as string) },
     { key: 'departmentId', label: 'Department', type: 'select', options: (v) => opt.departments(db, v.branchId as string), effect: (val) => ({ costCentreId: db.departments.find((d) => d.id === val)?.costCentreId }) },
     { key: 'costCentreId', label: 'Cost centre', type: 'select', options: opt.costCentres(db) },
-    { key: 'custodianId', label: 'Custodian', type: 'select', options: opt.users(db), emptyLabel: 'Not assigned (in store)', hint: isNew ? 'They will be asked to acknowledge custody' : 'Changing it records a custody transfer' },
+    { key: 'custodianId', label: 'Custodian', type: 'select', options: opt.users(db), emptyLabel: 'No person — held by the department', hint: isNew ? 'They will be asked to acknowledge custody' : 'Changing it records a custody transfer' },
     { key: 'parentId', label: 'Installed on / part of', type: 'select', options: db.assets.filter((a) => a.id !== asset?.id && !a.archived).map((a) => ({ value: a.id, label: `${a.code} · ${a.name}` })), emptyLabel: 'None' },
     { key: 'purchaseDate', label: 'Purchase date', type: 'date', section: 'Purchase & capitalisation', validate: (val) => (val && String(val) > today() ? 'Purchase date cannot be in the future' : undefined) },
     { key: 'putToUseDate', label: 'Put-to-use date', type: 'date', hint: 'Depreciation starts here (defaults to purchase date)', validate: (val, v) => (val && v.purchaseDate && String(val) < String(v.purchaseDate) ? 'Cannot be before the purchase date' : undefined) },
@@ -82,6 +91,7 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
     { key: 'vendorId', label: 'Vendor', type: 'select', options: opt.vendors(db) },
     { key: 'invoiceNo', label: 'Invoice number', type: 'text' },
     { key: 'poNo', label: 'PO number', type: 'text' },
+    { key: 'grnNo', label: 'GRN number', type: 'text', hint: 'Goods receipt note from stores' },
     ...sub.fields.map((f, i) => ({ ...dynToSpec(f), section: i === 0 || sub.fields[i - 1].section !== f.section ? `${f.section} — ${sub.name}` : undefined })),
     { key: 'notes', label: 'Notes', type: 'textarea', section: 'Notes' },
   ] : [];
@@ -94,11 +104,12 @@ export function AssetEditor({ asset, preset, onClose }: { asset?: Asset; preset?
     });
     const draft: Asset = {
       ...(asset ?? ({} as Asset)),
-      id: asset?.id ?? '', code: asset?.code ?? '', name: String(v.name).trim(), categoryId: cat!.id, subcategoryId: sub!.id, itemId: v.itemId as string | undefined,
+      id: asset?.id ?? '', code: asset?.code ?? String(v.code ?? '').trim(), name: String(v.name).trim(), categoryId: cat!.id, subcategoryId: sub!.id, itemId: v.itemId as string | undefined,
       statusId: String(v.statusId), branchId: String(v.branchId), locationId: v.locationId as string | undefined, departmentId: v.departmentId as string | undefined,
       costCentreId: v.costCentreId as string | undefined, custodianId: v.custodianId as string | undefined, parentId: v.parentId as string | undefined,
       serialNo: String(v.serialNo ?? '').trim() || undefined, purchaseDate: v.purchaseDate as string | undefined, putToUseDate: (v.putToUseDate as string) || (v.purchaseDate as string | undefined),
-      purchaseCost: Number(v.purchaseCost) || 0, vendorId: v.vendorId as string | undefined, invoiceNo: String(v.invoiceNo ?? '').trim() || undefined, poNo: String(v.poNo ?? '').trim() || undefined,
+      purchaseCost: Number(v.purchaseCost) || 0, vendorId: v.vendorId as string | undefined, invoiceNo: String(v.invoiceNo ?? '').trim() || undefined, poNo: String(v.poNo ?? '').trim() || undefined, grnNo: String(v.grnNo ?? '').trim() || undefined,
+      assetClass: (v.assetClass as Asset['assetClass']) || undefined, criticality: (v.criticality as Asset['criticality']) || undefined, manufactureDate: (v.manufactureDate as string) || undefined,
       salvagePercent: Number(v.salvagePercent) || 0, fields: fieldsOut, tags: String(v.tags ?? '').split(',').map((t) => t.trim()).filter(Boolean), notes: String(v.notes ?? '').trim() || undefined,
       archived: asset?.archived ?? false, createdBy: asset?.createdBy ?? '', createdAt: asset?.createdAt ?? '',
     };

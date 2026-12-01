@@ -104,7 +104,7 @@ export function OnboardingPage() {
               <div className="form-grid">
                 <Field label="Branch name" required error={bErr.name}><Input value={branch.name} invalid={!!bErr.name} onChange={(e) => setBranch({ ...branch, name: e.target.value })} /></Field>
                 <Field label="Code" required error={bErr.code} hint="Used in reports, e.g. PUN-HQ"><Input value={branch.code} invalid={!!bErr.code} onChange={(e) => setBranch({ ...branch, code: e.target.value.toUpperCase() })} /></Field>
-                <Field label="Type"><Select value={branch.type} onChange={(e) => setBranch({ ...branch, type: e.target.value as Branch['type'] })}>{['head_office', 'office', 'plant', 'warehouse', 'store', 'lab'].map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}</Select></Field>
+                <Field label="Type"><Select value={branch.type} onChange={(e) => setBranch({ ...branch, type: e.target.value as Branch['type'] })}>{['head_office', 'hospital', 'office', 'plant', 'warehouse', 'store', 'lab'].map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}</Select></Field>
                 <Field label="City" required error={bErr.city}><Input value={branch.city} invalid={!!bErr.city} onChange={(e) => setBranch({ ...branch, city: e.target.value })} /></Field>
                 <Field label="Address" className="full"><Input value={branch.address} onChange={(e) => setBranch({ ...branch, address: e.target.value })} /></Field>
                 <Field label="State"><Input value={branch.state} onChange={(e) => setBranch({ ...branch, state: e.target.value })} /></Field>

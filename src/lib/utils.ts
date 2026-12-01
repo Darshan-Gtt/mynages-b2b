@@ -173,10 +173,14 @@ export function titleCase(s: string): string {
   return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const ACRONYMS = new Set(['amc', 'cmc', 'it', 'puc', 'gst', 'nbv', 'far', 'qr', 'ups', 'ac', 'dg', 'po', 'grn', 'sku', 'noc', 'rc', 'bme', 'icu', 'ot', 'er', 'opd', 'nabl']);
+/** "amc_renewal" → "AMC renewal", "service_provider" → "Service provider". */
 export function label(s: string): string {
-  const t = s.replace(/_/g, ' ');
+  const t = s.replace(/_/g, ' ').split(' ').map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w)).join(' ');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
+/** Lower-case a label for use mid-sentence, but keep acronyms (AMC, CMC) in capitals. */
+export const lowerLabel = (s: string) => s.split(' ').map((w) => (/^[A-Z]{2,}$/.test(w) ? w : w.toLowerCase())).join(' ');
 
 /** Current Indian financial year label (Apr–Mar), e.g. 2026-27. */
 export function fyOf(date: string): string {

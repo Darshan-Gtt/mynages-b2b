@@ -1,6 +1,6 @@
-import type { Asset, Coverage, Db, Obligation, Task } from './types';
+import type { Asset, AssetClass, Coverage, Criticality, Db, Obligation, Task } from './types';
 import { daysUntil, isoDate, today } from './utils';
-import { booksNbv } from './depreciation';
+import { booksNbv, grossCost } from './depreciation';
 
 // ---------- lookups ----------
 export const nameOf = {
@@ -45,7 +45,21 @@ export function currentCoverages(db: Db, assetId: string): Coverage[] {
   return db.coverages.filter((c) => c.assetId === assetId && !c.supersededById).sort((a, b) => a.endDate.localeCompare(b.endDate));
 }
 
-export const isWarrantyType = (t: Coverage['type']) => t === 'warranty' || t === 'extended_warranty' || t === 'amc';
+export const isWarrantyType = (t: Coverage['type']) => t === 'warranty' || t === 'extended_warranty' || t === 'amc' || t === 'cmc';
+/** AMC and CMC both mean a paid service contract with visits and a renewal. */
+export const isServiceContract = (t: Coverage['type']) => t === 'amc' || t === 'cmc';
+export const COVERAGE_LABEL: Record<Coverage['type'], string> = { warranty: 'Warranty', extended_warranty: 'Extended warranty', amc: 'AMC', cmc: 'CMC', insurance: 'Insurance' };
+export const coverageLabel = (c: Pick<Coverage, 'type' | 'policyType'>) => (c.type === 'insurance' ? `${c.policyType ?? 'Insurance'} policy` : COVERAGE_LABEL[c.type]);
+export const ASSET_CLASS_LABEL: Record<AssetClass, string> = { life_support: 'Life support', non_life_support: 'Non life support' };
+export const CRITICALITY_LABEL: Record<Criticality, string> = { mission_critical: 'Mission critical', critical: 'Critical', non_critical: 'Non critical' };
+/** Who holds an asset: the person; else the department while it is in use; "In store" only when it is in storage. */
+export function custodyLabel(db: Db, a: Asset): string {
+  if (a.custodianId) return nameOf.user(db, a.custodianId);
+  const st = db.statuses.find((s) => s.id === a.statusId)?.name ?? '';
+  if (/stor/i.test(st)) return 'In store';
+  if (/dispos|sold|scrap|lost/i.test(st)) return '—';
+  return a.departmentId ? `${nameOf.department(db, a.departmentId)} (department)` : 'Not assigned';
+}
 
 // ---------- obligations & tasks ----------
 export type ObligationState = 'upcoming' | 'due' | 'overdue' | 'completed' | 'cancelled';
@@ -106,7 +120,7 @@ export function assetAlerts(db: Db, a: Asset): Alert[] {
   const covs = currentCoverages(db, a.id);
   for (const c of covs) {
     const st = coverageState(c);
-    const label = c.type === 'insurance' ? `${c.policyType ?? 'Insurance'} policy` : c.type === 'amc' ? 'AMC' : 'Warranty';
+    const label = coverageLabel(c);
     if (st === 'lapsed') out.push({ tone: 'danger', text: `${label} lapsed on ${c.endDate.split('-').reverse().join('-')}`, section: 'coverage' });
     if (st === 'expiring') out.push({ tone: 'warning', text: `${label} expires in ${daysUntil(c.endDate)} days`, section: 'coverage' });
   }
@@ -157,7 +171,7 @@ export function grossBlockTrend(db: Db, assets: Asset[], months = 12): { label: 
     out.push({
       label: end.toLocaleDateString('en-IN', { month: 'short' }),
       date: iso,
-      gross: live.reduce((s, a) => s + a.purchaseCost, 0),
+      gross: live.reduce((s, a) => s + grossCost(db, a, iso), 0),
       nbv: live.reduce((s, a) => s + booksNbv(db, a, iso), 0),
     });
   }
